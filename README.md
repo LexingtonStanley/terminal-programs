@@ -1,14 +1,20 @@
 # copyto
 
-Copy a file or folder to or from a machine you have saved, using `scp`.
+Copy or move files and folders, on this computer or to and from a machine you have
+saved, by picking them in [yazi](https://yazi-rs.github.io) or typing them. The real
+command (`cp`, `mv` or `scp`) is shown before it runs.
 
-    copyto               pick a machine, then answer: send or fetch, from where, to which folder, folder or not
-    copyto pi            the same, with `pi` already chosen
+    copyto               choose what to do: copy or move, here or with a machine
+    copyto pi            copy to or from `pi`
+    copyto scp [pi]      copy to or from a machine
+    copyto smv [pi]      move to or from a machine: scp, then delete the original
+    copyto cp            copy on this computer
+    copyto mv            move on this computer
     copyto add           save a machine
     copyto list          show the saved machines
     copyto rm pi         forget a machine
     copyto edit          open the saved machines in your text editor
-    copyto -n            print the scp command instead of running it
+    copyto -n            print the command instead of running it
 
 ## Install
 
@@ -26,6 +32,7 @@ From a clone instead, link it somewhere on your PATH:
 ## What a copy looks like
 
     $ copyto
+    What: Copy to or from a machine
     Machine: pi
     Direction: Send to pi
     From (on this computer, Tab completes) ~/videos/drone
@@ -45,6 +52,28 @@ Up and down (or Enter for the answer already highlighted) answer the menus, `y` 
 - The command is shown before it runs, and it is the one you would type yourself.
 - Password prompts and the progress meter come from `scp` itself, as usual.
 
+## The first menu
+
+    What
+      > Copy to or from a machine   scp
+        Move to or from a machine   scp, then delete the original
+        Copy on this computer       cp
+        Move on this computer       mv
+
+**Copy on this computer** and **Move on this computer** ask only from where and to
+which folder, then run `cp` (with `-r` for a folder) or `mv`. They need no saved
+machine. `copyto cp` and `copyto mv` go straight to them.
+
+**Move to or from a machine** has no single command behind it, because there is no
+`smv`. It is the same `scp` as a copy, followed by deleting the original, and the
+delete runs only if `scp` finished without an error:
+
+    scp -r /home/me/videos/drone pi@pi.local:/home/pi/incoming && rm -r /home/me/videos/drone
+    scp pi@pi.local:/home/pi/log.txt /home/me && ssh pi@pi.local 'rm -- /home/pi/log.txt'
+
+If the copy fails, copyto says the original was left where it was. It will not move
+`/` or a home folder; copy those instead.
+
 ## Picking paths in yazi
 
 Where [yazi](https://yazi-rs.github.io) is installed, each path is picked in it rather
@@ -56,7 +85,7 @@ work.
 |---|---|
 | `l` or Right | go into a folder (`h` or Left goes back out) |
 | Enter | pick the file **or folder** under the cursor |
-| Space | mark several to copy at once, then Enter |
+| Space | mark several to copy or move at once, then Enter |
 | `q` | leave yazi and type the path at the usual prompt |
 
     $ copyto pi
@@ -75,6 +104,8 @@ work.
 - For **To**, picking a file picks the folder it is in. To copy into the folder you are
   looking at, press Enter on anything inside it.
 - Without yazi on this computer, or on the machine, the path is typed as before.
+
+## Saved machines
 
 Machines live in `~/.config/copyto/machines.json`, which `copyto add` fills in:
 

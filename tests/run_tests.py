@@ -290,14 +290,17 @@ class Sandbox:
 
 
 def start_sending(term, path):
-    """Pick the first machine, choose to send, and type the path to send."""
-    term.answer_by_entering("Machine", "Direction")
+    """Choose to copy with a machine, pick the first one, choose to send, and type the
+    path to send."""
+    term.answer_by_entering("What", "Machine", "Direction")
     term.expect("From (on this computer")
     term.type(path + "\r")
 
 
 def start_fetching(term, path):
-    """Pick the first machine, choose to fetch, and type the path on it."""
+    """Choose to copy with a machine, pick the first one, choose to fetch, and type the
+    path on it."""
+    term.answer_by_entering("What")
     term.expect("Machine")
     term.enter()
     term.expect("Direction")
@@ -313,6 +316,7 @@ def start_fetching(term, path):
 @test
 def offers_to_add_a_machine_when_none_are_saved(sandbox):
     term = sandbox.start()
+    term.answer_by_entering("What")  # copy with a machine
     term.expect("Add one now?")
     term.type("n")
     assert term.finish() == 0, term.text
@@ -320,10 +324,27 @@ def offers_to_add_a_machine_when_none_are_saved(sandbox):
 
 
 @test
-def asks_for_the_machine_first(sandbox):
+def asks_what_to_do_first(sandbox):
+    term = sandbox.start()
+    for label, command in [
+        ("Copy to or from a machine", "scp"),
+        ("Move to or from a machine", "scp, then delete the original"),
+        ("Copy on this computer", "cp"),
+        ("Move on this computer", "mv"),
+    ]:
+        term.expect(label)
+        assert re.search(rf"{label}\s+{re.escape(command)}", term.text), label
+    assert "> Copy to or from a machine" in term.text, "copying with a machine comes first"
+    term.type("\x1b")
+    assert term.finish() == 130, term.text
+
+
+@test
+def asks_for_the_machine_next(sandbox):
     sandbox.machine("alpha", host="10.0.0.1")
     sandbox.machine("beta", host="10.0.0.2", port=2222)
     term = sandbox.start()
+    term.answer_by_entering("What")
     term.expect("pi@10.0.0.1")
     term.expect("pi@10.0.0.2:2222")
     assert "> alpha" in term.text, "the first machine starts out highlighted"
@@ -338,6 +359,7 @@ def arrow_keys_move_the_choice(sandbox):
     sandbox.machine("alpha", host="10.0.0.1")
     sandbox.machine("beta", host="10.0.0.2")
     term = sandbox.start()
+    term.answer_by_entering("What")
     term.expect("pi@10.0.0.2")
     term.down()
     term.expect("> beta")
@@ -357,6 +379,7 @@ def a_long_list_scrolls_inside_a_short_window(sandbox):
     for name in ("alpha", "beta", "gamma"):
         sandbox.machine(name, host=f"{name}.local")
     term = sandbox.start(rows=3)  # room for the heading and two machines
+    term.answer_by_entering("What")
     term.expect("pi@alpha.local")
     assert "gamma" not in term.text, term.text
     term.down()
@@ -602,6 +625,7 @@ def a_finished_run_leaves_a_tidy_record(sandbox):
     drone = str(sandbox.home / "drone")
     assert term.visible.splitlines() == [
         "",  # the line the shell's prompt was on
+        "What: Copy to or from a machine",
         "Machine: pi",
         "Direction: Send to pi",
         "From (on this computer, Tab completes) ~/drone",
@@ -646,7 +670,7 @@ def tab_completes_paths_on_this_computer(sandbox):
     sandbox.machine()
     put(sandbox.home / "drone", {"clip.mp4": "video"})
     term = sandbox.start()
-    term.answer_by_entering("Machine", "Direction")
+    term.answer_by_entering("What", "Machine", "Direction")
     term.expect("From (on this computer")
     term.type("~/dro\t")
     term.expect("~/drone/")
@@ -708,7 +732,7 @@ def sends_a_file_picked_in_yazi(sandbox):
     (sandbox.remote / "inbox").mkdir()
     sandbox.picks(["README.md"], ["inbox"])
     term = sandbox.start()
-    term.answer_by_entering("Machine", "Direction")
+    term.answer_by_entering("What", "Machine", "Direction")
     term.expect("Run it?")
     assert "copy one file" not in term.text, "a picked file needs no Folder question"
     inbox = str(sandbox.remote / "inbox")
@@ -728,7 +752,7 @@ def sends_a_picked_folder_with_everything_in_it(sandbox):
     put(sandbox.here / "drone", files)
     sandbox.picks(["drone"], [])  # then leave yazi on the far side, to type the place
     term = sandbox.start()
-    term.answer_by_entering("Machine", "Direction")
+    term.answer_by_entering("What", "Machine", "Direction")
     term.expect("To (a folder on pi)")
     assert "[~]" in term.text, "quitting yazi should leave the place to type"
     term.enter()
@@ -747,7 +771,7 @@ def sends_several_marked_things_at_once(sandbox):
     put(sandbox.here, {"notes.txt": "day 1", "clips/a.mp4": "video"})
     sandbox.picks(["notes.txt", "clips"], [])
     term = sandbox.start()
-    term.answer_by_entering("Machine", "Direction", "To (a folder on pi)")
+    term.answer_by_entering("What", "Machine", "Direction", "To (a folder on pi)")
     term.expect("Run it?")
     assert scp("-r", str(sandbox.here / "notes.txt"), str(sandbox.here / "clips"),
                "pi@pi.local:~") in term.text, term.text
@@ -804,7 +828,7 @@ def marking_several_places_to_copy_to_is_refused(sandbox):
     (sandbox.remote / "b").mkdir()
     sandbox.picks(["README.md"], ["a", "b"])
     term = sandbox.start("-n")
-    term.answer_by_entering("Machine", "Direction")
+    term.answer_by_entering("What", "Machine", "Direction")
     term.expect("Pick one folder to copy to")
     term.expect("To (a folder on pi)")
     term.stop()
@@ -817,11 +841,12 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
     (sandbox.remote / "inbox").mkdir()
     sandbox.picks(["a.txt", "b.txt"], ["inbox"])
     term = sandbox.start("-n")
-    term.answer_by_entering("Machine", "Direction")
+    term.answer_by_entering("What", "Machine", "Direction")
     assert term.finish() == 0, term.text
     a, b, inbox = str(sandbox.here / "a.txt"), str(sandbox.here / "b.txt"), str(sandbox.remote / "inbox")
     assert term.visible.splitlines() == [
         "",  # the line the shell's prompt was on
+        "What: Copy to or from a machine",
         "Machine: pi",
         "Direction: Send to pi",
         f"From: {a}",
@@ -830,6 +855,175 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
         "Folder: No",
         scp(a, b, f"pi@pi.local:{inbox}"),
     ], term.visible
+
+
+# ------------------------------------------------------------------ on this computer
+
+
+def choose_what(term, label):
+    """Go down the first menu to `label`, and take it."""
+    term.expect("What")
+    for _ in range(["Copy to or from", "Move to or from", "Copy on this", "Move on this"].index(label)):
+        term.down()
+    term.expect(f"> {label}")
+    term.enter()
+
+
+@test
+def copies_a_folder_on_this_computer_with_no_machine_saved(sandbox):
+    files = {"clip.mp4": "video", "raw/clip 2.mp4": "more"}
+    put(sandbox.here / "drone", files)
+    (sandbox.here / "backup").mkdir()
+    term = sandbox.start()
+    choose_what(term, "Copy on this")
+    term.expect("From (on this computer")
+    term.type("drone\r")
+    term.expect("To (a folder on this computer")
+    term.type("backup\r")
+    term.expect("Run it?")
+    assert "Add one now" not in term.text, "copying here needs no machine"
+    assert "Folder" not in term.text, "here, copyto can see it is a folder"
+    drone, backup = str(sandbox.here / "drone"), str(sandbox.here / "backup")
+    assert shlex.join(["cp", "-r", drone, backup]) in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.here / "backup" / "drone") == files
+    assert contents(sandbox.here / "drone") == files, "a copy leaves the original alone"
+
+
+@test
+def moves_marked_things_on_this_computer(sandbox):
+    put(sandbox.here, {"notes.txt": "day 1", "clips/a.mp4": "video"})
+    (sandbox.here / "archive").mkdir()
+    sandbox.picks(["notes.txt", "clips"], ["archive"])
+    term = sandbox.start("mv")
+    term.expect("Run it?")
+    notes, clips, archive = (str(sandbox.here / name) for name in ("notes.txt", "clips", "archive"))
+    assert shlex.join(["mv", notes, clips, archive]) in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.here) == {"archive/notes.txt": "day 1", "archive/clips/a.mp4": "video"}
+
+
+@test
+def copies_one_file_on_this_computer_without_r(sandbox):
+    (sandbox.here / "README.md").write_text("# hi")
+    (sandbox.here / "docs").mkdir()
+    sandbox.picks(["README.md"], ["docs"])
+    term = sandbox.start("cp", "-n")
+    assert term.finish() == 0, term.text
+    readme, docs = str(sandbox.here / "README.md"), str(sandbox.here / "docs")
+    assert shlex.join(["cp", readme, docs]) in term.text, term.text
+    assert not (sandbox.here / "docs" / "README.md").exists(), "--dry-run must not copy anything"
+
+
+@test
+def moving_the_home_folder_is_refused(sandbox):
+    term = sandbox.start("mv")
+    term.expect("From (on this computer")
+    term.type("~\r")
+    assert term.finish() == 1, term.text
+    assert "will not move" in term.text, term.text
+
+
+@test
+def cp_and_mv_take_no_machine(sandbox):
+    sandbox.machine()
+    status, output = sandbox.run("cp", "pi")
+    assert status == 1, output
+    assert "usage" in output, output
+
+
+# ------------------------------------------------------------------ moving with a machine
+
+
+@copies
+@test
+def moves_a_folder_to_a_machine(sandbox):
+    sandbox.machine()
+    files = {"clip.mp4": "video", "raw/clip 2.mp4": "more"}
+    put(sandbox.home / "drone", files)
+    term = sandbox.start()
+    choose_what(term, "Move to or from")
+    term.answer_by_entering("Machine", "Direction")
+    term.expect("From (on this computer")
+    term.type("~/drone\r")
+    term.answer_by_entering("To (a folder on pi)", "copy the whole folder")
+    term.expect("Run it?")
+    drone = str(sandbox.home / "drone")
+    assert scp("-r", drone, "pi@pi.local:~") + " && " + shlex.join(["rm", "-r", drone]) in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.remote / "drone") == files
+    assert not (sandbox.home / "drone").exists(), "a move takes the original away"
+
+
+@copies
+@test
+def moves_a_file_picked_on_a_machine_to_here(sandbox):
+    sandbox.machine()
+    put(sandbox.remote / "logs", {"app 1.log": "line"})
+    sandbox.picks(["logs/app 1.log"], [])
+    term = sandbox.start("smv", "pi")
+    term.expect("Direction")
+    term.down()
+    term.enter()
+    term.answer_by_entering("To (a folder on this computer")
+    term.expect("Run it?")
+    log = str(sandbox.remote / "logs" / "app 1.log")
+    delete = f'ssh pi@pi.local "rm -- {shlex.quote(log)}"'  # the path has spaces in
+    assert scp(f"pi@pi.local:{log}", str(sandbox.here)) + " && " + delete in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert (sandbox.here / "app 1.log").read_text() == "line"
+    assert not (sandbox.remote / "logs" / "app 1.log").exists(), "a move takes the original away"
+
+
+@copies
+@test
+def a_typed_path_on_the_machine_is_moved_from_its_home_folder(sandbox):
+    sandbox.machine()
+    put(sandbox.remote / "photos", {"a.jpg": "a"})
+    term = sandbox.start("smv", "pi")
+    term.expect("Direction")
+    term.down()
+    term.enter()
+    term.expect("From (on pi)")
+    term.type("~/photos\r")
+    term.answer_by_entering("To (a folder on this computer", "copy the whole folder", "Run it?")
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.here / "photos") == {"a.jpg": "a"}
+    assert not (sandbox.remote / "photos").exists(), term.text
+
+
+@copies
+@test
+def a_move_whose_copy_fails_keeps_the_original(sandbox):
+    sandbox.machine()
+    (sandbox.here / "README.md").write_text("# hi")
+    term = sandbox.start("smv", "pi")
+    term.answer_by_entering("Direction")
+    term.expect("From (on this computer")
+    term.type("README.md\r")
+    term.expect("To (a folder on pi)")
+    term.type("no/such/folder\r")
+    term.answer_by_entering("copy one file", "Run it?")
+    assert term.finish() != 0, term.text
+    assert "the original was left where it was" in term.text, term.text
+    assert (sandbox.here / "README.md").read_text() == "# hi"
+
+
+@test
+def moving_the_machines_home_folder_is_refused(sandbox):
+    sandbox.machine()
+    term = sandbox.start("smv", "pi")
+    term.expect("Direction")
+    term.down()
+    term.enter()
+    term.expect("From (on pi)")
+    term.type("~\r")
+    assert term.finish() == 1, term.text
+    assert "will not move the machine's home folder" in term.text, term.text
 
 
 # ------------------------------------------------------------------ other commands
@@ -894,6 +1088,11 @@ def add_rejects_a_name_taken_by_a_command(sandbox):
     term.expect("Short name")
     term.type("list\r")
     term.expect("is taken")
+    term.type("smv\r")  # the names of what copyto does are taken too
+    deadline = time.monotonic() + 15
+    while term.text.count("is taken") < 2:
+        assert time.monotonic() < deadline, f"smv was not refused. Screen:\n{term.text}"
+        term._read(0.05)
     time.sleep(0.3)  # as a person would, press Ctrl-C a moment after the last key
     term.type("\x03")
     assert term.finish() == 130, term.text
@@ -946,7 +1145,7 @@ def an_unknown_name_is_an_error_when_nothing_is_saved_yet(sandbox):
 def help_prints_the_commands(sandbox):
     status, output = sandbox.run("--help")
     assert status == 0, output
-    for word in ("copyto add", "copyto list", "--dry-run"):
+    for word in ("copyto add", "copyto list", "copyto smv", "copyto cp", "copyto mv", "--dry-run"):
         assert word in output, output
 
 

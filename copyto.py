@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""copyto - copy a file or folder to or from a machine you have saved, using scp.
+"""copyto - copy or move files and folders: on this computer, or to and from a
+machine you have saved (with scp).
 
-    copyto               pick a machine, then say where from, where to, folder or not
-    copyto <machine>     same, starting with that machine already chosen
+    copyto               choose what to do, then where from and where to
+    copyto <machine>     copy to or from that machine
+    copyto scp [<machine>]
+                         copy to or from a machine
+    copyto smv [<machine>]
+                         move to or from a machine: scp, then delete the original
+                         once the copy has worked
+    copyto cp            copy on this computer
+    copyto mv            move on this computer
     copyto add           save a machine
     copyto list          show the saved machines
     copyto rm <machine>  forget a machine
@@ -301,7 +309,9 @@ REMOTE_PICKS = (
 
 def ssh_command(machine, *options):
     """ssh to `machine`, with its port and key; the command to run there goes on the end."""
-    command = ["ssh", "-o", "LogLevel=ERROR", *options, "-p", str(machine["port"])]
+    command = ["ssh", *options]
+    if machine["port"] != 22:
+        command += ["-p", str(machine["port"])]
     if machine["key"]:
         command += ["-i", os.path.abspath(os.path.expanduser(machine["key"]))]
     return command + [address(machine)]
@@ -327,8 +337,10 @@ def browse_there(name, machine, start):
     if not sys.stdin.isatty():
         return None
     chosen = f"/tmp/copyto-{secrets.token_hex(8)}"  # on the machine
+    quiet = ("-o", "LogLevel=ERROR")  # no "Connection to ... closed." when yazi ends
     shown = subprocess.run(
-        ssh_command(machine, "-t") + [shlex.join(["sh", "-c", REMOTE_BROWSE, "sh", chosen, start])]
+        ssh_command(machine, *quiet, "-t")
+        + [shlex.join(["sh", "-c", REMOTE_BROWSE, "sh", chosen, start])]
     )
     if shown.returncode == 127:
         complain(f"yazi is not installed on {name}, so type the path instead.")
@@ -336,7 +348,7 @@ def browse_there(name, machine, start):
     if shown.returncode == 255:  # ssh itself failed, and has said why
         return None
     picks = subprocess.run(
-        ssh_command(machine) + [shlex.join(["sh", "-c", REMOTE_PICKS, "sh", chosen])],
+        ssh_command(machine, *quiet) + [shlex.join(["sh", "-c", REMOTE_PICKS, "sh", chosen])],
         stdout=subprocess.PIPE,
         text=True,
         errors="surrogateescape",
@@ -355,28 +367,88 @@ def folder_of(picked, where):
     return path
 
 
-# ---------------------------------------------------------------- copying
+# ---------------------------------------------------------------- copying and moving
+#
+# Whatever is copied keeps its name, so the place to copy to is always a folder.
+# Copying the same thing there again replaces the old copy, instead of nesting it.
+# Each path is picked in yazi where it can be, and typed where it cannot.
+
+# What copyto can do: the word that asks for it, and its place in the first menu.
+OPERATIONS = {
+    "scp": ("Copy to or from a machine", "scp"),
+    "smv": ("Move to or from a machine", "scp, then delete the original"),
+    "cp": ("Copy on this computer", "cp"),
+    "mv": ("Move on this computer", "mv"),
+}
 
 
-def plan_copy(name, machine):
-    """Ask where the copy goes from and to, and return the scp command as a list."""
+def sources_here():
+    """What to copy from this computer, as [(path, is_folder)], and whether it was typed."""
+    picked = browse_here(os.getcwd())
+    if picked:
+        note("From", *(path for path, _ in picked))
+        return picked, False
+    source = ask_local("From (on this computer, Tab completes)", check=exists)
+    return [(source, os.path.isdir(source))], True
+
+
+def folder_here():
+    """The folder on this computer to copy to: picked in yazi, or typed."""
+    picked = browse_here(os.getcwd())
+    return (picked and folder_of(picked, os.path)) or ask_local(
+        "To (a folder on this computer, Tab completes)", default=".", check=is_folder
+    )
+
+
+def check_movable_here(paths):
+    """Stop before moving the home folder, or a folder with it inside such as /, away."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    for path in paths:
+        if os.path.commonpath([os.path.realpath(path), home]) == os.path.realpath(path):
+            sys.exit(f"copyto: will not move {path}, which holds your home folder; copy it instead.")
+
+
+def for_the_machine(path):
+    """A path from the machine, quoted for its shell. ssh starts in the home folder, so
+    ~/ becomes nothing; the home folder itself, or /, cannot be moved."""
+    if path == "~" or path.startswith("~/"):
+        path = path[2:]
+    if path.rstrip("/") in ("", ".", "~"):
+        sys.exit("copyto: will not move the machine's home folder, or /; copy it instead.")
+    return shlex.quote(path)
+
+
+def transfer_here(move, dry_run):
+    """Copy (cp) or move (mv) on this computer."""
+    picked, _ = sources_here()
+    sources = [path for path, _ in picked]
+    if move:
+        check_movable_here(sources)
+    target = folder_here()
+    if move:
+        command = ["mv", *sources, target]
+    else:
+        command = ["cp"] + (["-r"] if any(is_dir for _, is_dir in picked) else []) + sources
+        command += [target]
+    return carry_out([command], dry_run)
+
+
+def plan_transfer(name, machine, move):
+    """Ask where the copy goes from and to, and return the commands to run, in turn:
+    the scp, and for a move the deleting of the original after it."""
     sending = pick(
         "Direction",
         [(f"Send to {name}", "from this computer"), (f"Fetch from {name}", "to this computer")],
     ) == 0
 
-    # Whatever is copied keeps its name, so the place to copy to is always a folder.
-    # Copying the same thing there again replaces the old copy, instead of nesting it.
-    # Each path is picked in yazi where it can be, and typed where it cannot.
     hint = None
     if sending:
-        picked = browse_here(os.getcwd())
-        if picked:
-            note("From", *(path for path, _ in picked))
-        else:
-            source = ask_local("From (on this computer, Tab completes)", check=exists)
-            picked = [(source, os.path.isdir(source))]
-            hint = f"{source} is {'a folder' if picked[0][1] else 'a file'} on this computer"
+        picked, typed = sources_here()
+        if typed:
+            source, is_dir = picked[0]
+            hint = f"{source} is {'a folder' if is_dir else 'a file'} on this computer"
+        if move:
+            check_movable_here([path for path, _ in picked])
         there = browse_there(name, machine, machine["remote_dir"])
         target = (there and folder_of(there, posixpath)) or ask(
             f"To (a folder on {name})", default=machine["remote_dir"]
@@ -389,10 +461,9 @@ def plan_copy(name, machine):
             source = ask(f"From (on {name})")
             picked = [(source, None)]  # only a login to the machine could tell, so ask
             hint = f"only {name} can say whether {source} is a folder or a file"
-        here = browse_here(os.getcwd())
-        target = (here and folder_of(here, os.path)) or ask_local(
-            "To (a folder on this computer, Tab completes)", default=".", check=is_folder
-        )
+        if move:
+            originals = [for_the_machine(path) for path, _ in picked]
+        target = folder_here()
 
     if hint is None:
         # Whatever was picked in yazi is known to be a folder or a file: no need to ask.
@@ -420,22 +491,53 @@ def plan_copy(name, machine):
         command += sources + [f"{remote}:{target}"]
     else:
         command += [f"{remote}:{source}" for source in sources] + [target]
-    return command
+    if not move:
+        return [command]
+
+    # A move is the copy, then deleting the original, and only once the copy has worked.
+    recursive = ["-r"] if folder else []
+    if sending:
+        delete = ["rm", *recursive, *sources]
+    else:
+        delete = ssh_command(machine) + [" ".join(["rm", *recursive, "--", *originals])]
+    return [command, delete]
 
 
-def copy(name, machine, dry_run):
+def transfer_there(name, machine, move, dry_run):
+    """Copy (scp) or move to or from a machine."""
     print(paint(f"Machine: {name}", 2))
-    command = plan_copy(name, machine)
-    print(paint(shlex.join(command), 32))
+    return carry_out(plan_transfer(name, machine, move), dry_run)
+
+
+def typed(command):
+    """`command` as you would type it. What ssh runs on the machine has quotes of its
+    own, which read better inside double quotes, when nothing else in it is special there."""
+    last = command[-1]
+    if command[0] == "ssh" and "'" in last and not any(c in last for c in '"$`\\!'):
+        return f'{shlex.join(command[:-1])} "{last}"'
+    return shlex.join(command)
+
+
+def carry_out(commands, dry_run):
+    """Show `commands` the way they would be typed, and run them in turn if asked to.
+    Each runs only when the one before it worked."""
+    print(paint(" && ".join(map(typed, commands)), 32))
     if dry_run:
         return 0
     if not confirm("Run it?", default=True):
         print(paint("Not run.", 2))
         return 0
-    try:
-        return subprocess.run(command).returncode
-    except FileNotFoundError:
-        sys.exit("copyto: scp is not installed (on Ubuntu: sudo apt install openssh-client)")
+    for step, command in enumerate(commands):
+        try:
+            status = subprocess.run(command).returncode
+        except FileNotFoundError:
+            hint = " (on Ubuntu: sudo apt install openssh-client)" if command[0] in ("scp", "ssh") else ""
+            sys.exit(f"copyto: {command[0]} is not installed{hint}")
+        if status:
+            if step < len(commands) - 1:  # only a move has a second step: the deleting
+                complain("The copy did not finish, so the original was left where it was.")
+            return status
+    return 0
 
 
 # ---------------------------------------------------------------- commands
@@ -445,7 +547,7 @@ def cmd_add(_):
     machines = load_machines()
     while True:
         name = ask("Short name for the machine (e.g. pi, nas, work)")
-        taken = name in COMMANDS or name in machines
+        taken = name in COMMANDS or name in OPERATIONS or name in machines
         if not taken and not any(c.isspace() for c in name):
             break
         complain("That name is taken; pick one word that is not a copyto command.")
@@ -529,8 +631,15 @@ def main(argv):
 
     if words and words[0] in COMMANDS:
         return COMMANDS[words[0]](words[1:])
-    if len(words) > 1:
-        sys.exit("usage: copyto [<machine>] [-n | --dry-run]")
+    operation = words.pop(0) if words and words[0] in OPERATIONS else None
+    if len(words) > (0 if operation in ("cp", "mv") else 1):
+        sys.exit("usage: copyto [<machine> | scp [<machine>] | smv [<machine>] | cp | mv]"
+                 " [-n | --dry-run]")
+    if operation is None:
+        # A machine named on its own means a copy with it; otherwise, ask what to do.
+        operation = "scp" if words else list(OPERATIONS)[pick("What", list(OPERATIONS.values()))]
+    if operation in ("cp", "mv"):
+        return transfer_here(operation == "mv", dry_run)
 
     machines = load_machines()
     name = words[0] if words else None
@@ -545,7 +654,7 @@ def main(argv):
     names = sorted(machines)
     if name is None:
         name = names[choose("Machine", [(n, describe(machines[n])) for n in names])]
-    return copy(name, machines[name], dry_run)
+    return transfer_there(name, machines[name], operation == "smv", dry_run)
 
 
 if __name__ == "__main__":
