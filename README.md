@@ -1,18 +1,18 @@
 # copyto
 
-Copy or move files and folders, on this computer or to and from a machine you have
-saved, by picking them in [yazi](https://yazi-rs.github.io) or typing them. The real
-command (`cp`, `mv` or `scp`) is shown before it runs.
+Copy or move files and folders on this computer, or to, from or within a machine you
+have saved. You pick them in [yazi](https://yazi-rs.github.io) or type them, and the
+real command (`cp`, `mv`, `scp` or `ssh`) is shown before it runs.
 
     copyto               choose what to do: copy or move, here or with a machine
-    copyto pi            copy to or from `pi`
-    copyto scp [pi]      copy to or from a machine
-    copyto smv [pi]      move to or from a machine: scp, then delete the original
+    copyto pi            copy to, from or within `pi`
+    copyto scp [pi]      copy to, from or within a machine
+    copyto smv [pi]      move to, from or within a machine
     copyto cp            copy on this computer
     copyto mv            move on this computer
     copyto add           save a machine
     copyto list          show the saved machines
-    copyto rm pi         forget a machine
+    copyto forget pi     forget a saved machine
     copyto edit          open the saved machines in your text editor
     copyto -n            print the command instead of running it
 
@@ -55,10 +55,10 @@ Up and down (or Enter for the answer already highlighted) answer the menus, `y` 
 ## The first menu
 
     What
-      > Copy to or from a machine   scp
-        Move to or from a machine   scp, then delete the original
-        Copy on this computer       cp
-        Move on this computer       mv
+      > Copy to, from or within a machine   scp, or cp over ssh
+        Move to, from or within a machine   scp then delete the original, or mv over ssh
+        Copy on this computer               cp
+        Move on this computer               mv
 
 **Copy on this computer** and **Move on this computer** ask only from where and to
 which folder, then run `cp` (with `-r` for a folder) or `mv`. They need no saved
@@ -72,7 +72,16 @@ delete runs only if `scp` finished without an error:
     scp pi@pi.local:/home/pi/log.txt /home/me && ssh pi@pi.local 'rm -- /home/pi/log.txt'
 
 If the copy fails, copyto says the original was left where it was. It will not move
-`/` or a home folder; copy those instead.
+`/`, a home folder, or a folder holding one; copy those instead.
+
+**Within a machine** is the third answer to Direction, for tidying files on the
+machine itself. It runs `cp` or `mv` there over ssh, so nothing passes through this
+computer:
+
+    Direction: Within pi
+    From: /home/pi/inbox/report.pdf
+    To: /home/pi/archive
+    ssh pi@pi.local 'mv -- /home/pi/inbox/report.pdf /home/pi/archive'
 
 ## Picking paths in yazi
 
@@ -128,3 +137,7 @@ Those tests need `sftp-server` (`sudo apt install openssh-sftp-server`); without
 they are skipped and the rest still run.
 
     python3 tests/run_tests.py --show <part of a test name>   also print the screen
+
+## Licence
+
+MIT; see [LICENSE](LICENSE).

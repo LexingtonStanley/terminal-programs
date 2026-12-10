@@ -327,14 +327,14 @@ def offers_to_add_a_machine_when_none_are_saved(sandbox):
 def asks_what_to_do_first(sandbox):
     term = sandbox.start()
     for label, command in [
-        ("Copy to or from a machine", "scp"),
-        ("Move to or from a machine", "scp, then delete the original"),
+        ("Copy to, from or within a machine", "scp, or cp over ssh"),
+        ("Move to, from or within a machine", "scp then delete the original, or mv over ssh"),
         ("Copy on this computer", "cp"),
         ("Move on this computer", "mv"),
     ]:
         term.expect(label)
         assert re.search(rf"{label}\s+{re.escape(command)}", term.text), label
-    assert "> Copy to or from a machine" in term.text, "copying with a machine comes first"
+    assert "> Copy to, from or within a machine" in term.text, "copying with a machine comes first"
     term.type("\x1b")
     assert term.finish() == 130, term.text
 
@@ -625,7 +625,7 @@ def a_finished_run_leaves_a_tidy_record(sandbox):
     drone = str(sandbox.home / "drone")
     assert term.visible.splitlines() == [
         "",  # the line the shell's prompt was on
-        "What: Copy to or from a machine",
+        "What: Copy to, from or within a machine",
         "Machine: pi",
         "Direction: Send to pi",
         "From (on this computer, Tab completes) ~/drone",
@@ -846,7 +846,7 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
     a, b, inbox = str(sandbox.here / "a.txt"), str(sandbox.here / "b.txt"), str(sandbox.remote / "inbox")
     assert term.visible.splitlines() == [
         "",  # the line the shell's prompt was on
-        "What: Copy to or from a machine",
+        "What: Copy to, from or within a machine",
         "Machine: pi",
         "Direction: Send to pi",
         f"From: {a}",
@@ -863,7 +863,7 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
 def choose_what(term, label):
     """Go down the first menu to `label`, and take it."""
     term.expect("What")
-    for _ in range(["Copy to or from", "Move to or from", "Copy on this", "Move on this"].index(label)):
+    for _ in range(["Copy to, from", "Move to, from", "Copy on this", "Move on this"].index(label)):
         term.down()
     term.expect(f"> {label}")
     term.enter()
@@ -944,7 +944,7 @@ def moves_a_folder_to_a_machine(sandbox):
     files = {"clip.mp4": "video", "raw/clip 2.mp4": "more"}
     put(sandbox.home / "drone", files)
     term = sandbox.start()
-    choose_what(term, "Move to or from")
+    choose_what(term, "Move to, from")
     term.answer_by_entering("Machine", "Direction")
     term.expect("From (on this computer")
     term.type("~/drone\r")
@@ -1024,6 +1024,80 @@ def moving_the_machines_home_folder_is_refused(sandbox):
     term.type("~\r")
     assert term.finish() == 1, term.text
     assert "will not move the machine's home folder" in term.text, term.text
+
+
+# ------------------------------------------------------------------ within a machine
+
+
+def choose_within(term):
+    """Take the third answer to Direction: from one place on the machine to another."""
+    term.expect("Direction")
+    term.down()
+    term.down()
+    term.expect("> Within pi")
+    term.enter()
+
+
+@test
+def copies_a_picked_folder_within_a_machine(sandbox):
+    sandbox.machine()
+    files = {"a.jpg": "a", "2024/b.jpg": "b"}
+    put(sandbox.remote / "photos", files)
+    (sandbox.remote / "backup").mkdir()
+    sandbox.picks(["photos"], ["backup"])
+    term = sandbox.start("pi")
+    choose_within(term)
+    term.expect("Run it?")
+    photos, backup = str(sandbox.remote / "photos"), str(sandbox.remote / "backup")
+    command = f"cp -r -- {shlex.quote(photos)} {shlex.quote(backup)}"
+    assert f'ssh pi@pi.local "{command}"' in term.text, term.text
+    assert "scp" not in term.text.split("Direction: Within pi")[1], "nothing comes to this computer"
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.remote / "backup" / "photos") == files
+    assert contents(sandbox.remote / "photos") == files, "a copy leaves the original alone"
+
+
+@test
+def moves_typed_paths_within_a_machine(sandbox):
+    sandbox.machine()
+    put(sandbox.remote / "inbox", {"a.txt": "a"})
+    (sandbox.remote / "archive").mkdir()
+    term = sandbox.start("smv", "pi")
+    choose_within(term)
+    term.expect("From (on pi)")
+    term.type("~/inbox/a.txt\r")
+    term.expect("To (a folder on pi)")
+    term.type("~/archive\r")
+    term.expect("Run it?")
+    assert "ssh pi@pi.local 'mv -- inbox/a.txt archive'" in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.remote) == {"archive/a.txt": "a"}
+
+
+@test
+def a_typed_path_within_a_machine_is_copied_with_r(sandbox):
+    sandbox.machine()
+    term = sandbox.start("scp", "pi", "-n")
+    choose_within(term)
+    term.expect("From (on pi)")
+    term.type("notes.txt\r")
+    term.expect("To (a folder on pi)")
+    term.enter()  # the machine's own folder, ~
+    assert term.finish() == 0, term.text
+    assert "ssh pi@pi.local 'cp -r -- notes.txt .'" in term.text, term.text
+
+
+@test
+def moving_a_folder_holding_the_machines_home_is_refused(sandbox):
+    sandbox.machine()
+    sandbox.picks([".."])  # yazi opens in the home folder: this is the folder above it
+    term = sandbox.start("smv", "pi")
+    choose_within(term)
+    assert term.finish() == 1, term.text
+    assert "will not move the machine's home folder" in term.text, term.text
+    assert sandbox.remote.exists()
 
 
 # ------------------------------------------------------------------ other commands
@@ -1112,14 +1186,14 @@ def list_shows_the_machines(sandbox):
 
 
 @test
-def rm_forgets_a_machine(sandbox):
+def forget_forgets_a_machine(sandbox):
     sandbox.machine()
     sandbox.machine("nas", host="nas.local")
-    status, output = sandbox.run("rm", "pi")
+    status, output = sandbox.run("forget", "pi")
     assert status == 0, output
     assert "Removed pi." in output, output
     assert list(json.loads(sandbox.saved.read_text())["machines"]) == ["nas"]
-    status, output = sandbox.run("rm", "pi")
+    status, output = sandbox.run("forget", "pi")
     assert status == 1, output
     assert "no machine called 'pi'" in output, output
 
