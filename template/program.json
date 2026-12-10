@@ -1,0 +1,10 @@
+{
+  "category": "Examples",
+  "summary": "Say in one line what it is for",
+  "actions": [
+    {"label": "Open the menu", "args": []},
+    {"label": "Say hello", "args": ["hello"]},
+    {"label": "Count the files in a folder", "args": ["count"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "category": "Files",
+  "summary": "Copy or move files here, or to, from and between your machines",
+  "actions": [
+    {"label": "Copy or move", "args": []},
+    {"label": "Copy with a machine", "args": ["scp"]},
+    {"label": "Move with a machine", "args": ["smv"]},
+    {"label": "Copy on this computer", "args": ["cp"]},
+    {"label": "Move on this computer", "args": ["mv"]},
+    {"label": "Add a machine", "args": ["add"]},
+    {"label": "Saved machines", "args": ["list"]},
+    {"label": "Share the machines with all of them", "args": ["share"]},
+    {"label": "Forget a machine", "args": ["forget"]},
+    {"label": "Edit the saved machines", "args": ["edit"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

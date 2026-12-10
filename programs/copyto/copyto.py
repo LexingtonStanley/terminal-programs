@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# terminal-programs: copyto   (https://github.com/LexingtonStanley/terminal-programs)
 """copyto - copy or move files and folders: on this computer, or to, from or within
 a machine you have saved (with scp and ssh).
 
@@ -13,8 +14,8 @@ a machine you have saved (with scp and ssh).
     copyto mv            move on this computer
     copyto add           save a machine
     copyto list          show the saved machines
-    copyto forget <machine>
-                         forget a saved machine
+    copyto forget [<machine>]
+                         forget a saved machine (without a name, pick it)
     copyto edit          open the saved machines in your text editor
     copyto share         put the same saved machines on every one of them, and
                          copyto itself where it is missing
@@ -916,6 +917,9 @@ def cmd_list(_):
 
 def cmd_forget(args):
     machines = load_machines()
+    if not args and machines and sys.stdin.isatty():
+        names = sorted(machines)
+        args = [names[choose("Forget which machine?", [(n, describe(machines[n])) for n in names])]]
     if not args:
         sys.exit("usage: copyto forget <machine>   (see `copyto list`)")
     if args[0] not in machines:
