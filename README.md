@@ -46,7 +46,8 @@ Up and down (or Enter for the answer already highlighted) answer the menus, `y` 
 `n` answer yes or questions in one key, and Tab fills in paths on this computer.
 
 - **To** is always a folder. What you copy keeps its name, so the folder above lands
-  as `drone` inside pi's home folder. Copying it there again replaces the old copy.
+  as `drone` inside pi's home folder. If a `drone` is there already, copyto asks
+  before writing over it (see [Already there](#already-there)).
 - **Folder: Yes** adds `-r`, so the whole folder goes with everything in it. The
   answer is worked out for you from this computer; for a fetch you choose.
 - The command is shown before it runs, and it is the one you would type yourself.
@@ -82,6 +83,24 @@ computer:
     From: /home/pi/inbox/report.pdf
     To: /home/pi/archive
     ssh pi@pi.local 'mv -- /home/pi/inbox/report.pdf /home/pi/archive'
+
+## Already there
+
+Before anything is written over, copyto looks in the folder copied to, on whichever
+computer that is, and asks:
+
+    Already there: a.txt
+    Overwrite
+        Yes      replace them: files with the same names are written over
+      > No       leave them as they are, and copy the other one
+        Cancel   copy nothing
+
+- **No** appears when something else is left to copy or move; otherwise the answer
+  offered is **Cancel**. A move leaves the original of anything it skipped in place.
+- **Yes** for a folder merges the new one into the old one: files with the same names
+  are replaced, and anything else in the old folder stays. `mv` will not move a folder
+  onto one that has things in it, and says so.
+- A **To** typed on the machine that turns out to be a file there is asked for again.
 
 ## Picking paths in yazi
 

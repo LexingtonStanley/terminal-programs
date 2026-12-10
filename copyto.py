@@ -28,6 +28,8 @@ computer and, over ssh, on the machine too:
     q                    leave yazi and type the path instead
 For the place to copy to, picking a file picks the folder it is in.
 
+Before writing over anything already in the folder copied to, copyto asks.
+
 Machines are kept in ~/.config/copyto/machines.json.
 """
 
@@ -202,7 +204,9 @@ def choose(heading, options, default=0, hotkeys=None):
 
 def note(heading, *answers):
     """A record of an answer, such as 'Folder: Yes'; several answers go one to a line."""
+    global AT_LINE_START
     print(f"{paint(heading + ':', 2)} " + ("\n" + " " * (len(heading) + 2)).join(answers))
+    AT_LINE_START = True
 
 
 def pick(heading, options, **settings):
@@ -373,10 +377,79 @@ def folder_of(picked, where):
     return path
 
 
+# ---------------------------------------------------------------- what is there already
+#
+# Before anything is written over, copyto looks in the folder copied to for the names
+# being copied, and asks what to do about any that are there already.
+
+# Run by sh on the machine: exit 3 if the folder $1 is a file; otherwise print which of
+# the names after it are in it, each followed by a NUL.
+REMOTE_TAKEN = (
+    'd=$1; shift; if [ -e "$d" ] && [ ! -d "$d" ]; then exit 3; fi; '
+    'for n do if [ -e "$d/$n" ] || [ -L "$d/$n" ]; then printf "%s\\0" "$n"; fi; done'
+)
+
+
+def name_in_folder(path):
+    """The name `path` has once it is copied into a folder."""
+    return posixpath.basename(posixpath.normpath(path))
+
+
+def names_of(picked):
+    """The names `picked` would have in the folder copied to, where they can be known."""
+    names = (name_in_folder(path) for path, _ in picked)
+    return [name for name in names if name not in ("", ".", "..")]
+
+
+def taken_here(folder, picked):
+    """Which of the names of `picked` are in `folder` on this computer already."""
+    return [name for name in names_of(picked) if os.path.lexists(os.path.join(folder, name))]
+
+
+def taken_there(name, machine, folder, picked):
+    """Which of the names of `picked` are in `folder` on the machine already; None when
+    `folder` is a file there."""
+    names = names_of(picked)
+    found = subprocess.run(
+        ssh_command(machine, "-o", "LogLevel=ERROR")
+        + [shlex.join(["sh", "-c", REMOTE_TAKEN, "sh", relative_to_home(folder), *names])],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+        errors="surrogateescape",
+    )
+    if found.returncode == 3:
+        return None
+    if found.returncode:
+        complain(f"Could not look in {folder} on {name}, so nothing there was checked.")
+        return []
+    return [entry for entry in found.stdout.split("\0") if entry]
+
+
+def ask_to_replace(picked, taken, move):
+    """Ask before writing over what is in the folder copied to already, which `taken`
+    names. Returns what to go ahead with: `picked`, less any to leave alone."""
+    if not taken:
+        return picked
+    verb = "move" if move else "copy"
+    note("Already there", *taken)
+    rest = [entry for entry in picked if name_in_folder(entry[0]) not in taken]
+    options = [("Yes", "replace them: files with the same names are written over")]
+    if rest:
+        others = "the other one" if len(rest) == 1 else f"the other {len(rest)}"
+        options.append(("No", f"leave them as they are, and {verb} {others}"))
+    options.append(("Cancel", f"{verb} nothing"))
+    answer = options[pick("Overwrite", options, default=1)][0]
+    if answer == "Cancel":
+        raise Cancelled
+    return picked if answer == "Yes" else rest
+
+
 # ---------------------------------------------------------------- copying and moving
 #
 # Whatever is copied keeps its name, so the place to copy to is always a folder.
-# Copying the same thing there again replaces the old copy, instead of nesting it.
+# Copying the same thing there again replaces the old copy, instead of nesting it,
+# once you have said yes to that.
 # Each path is picked in yazi where it can be, and typed where it cannot.
 
 # What copyto can do: the word that asks for it, and its place in the first menu.
@@ -424,12 +497,18 @@ def sources_there(name, machine):
     return [(ask(f"From (on {name})"), None)], home
 
 
-def folder_there(name, machine):
-    """The folder on the machine to copy to: picked in yazi, or typed."""
-    picked, _ = browse_there(name, machine, machine["remote_dir"])
-    return (picked and folder_of(picked, posixpath)) or ask(
-        f"To (a folder on {name})", default=machine["remote_dir"]
-    )
+def folder_there(name, machine, picked):
+    """The folder on the machine to copy `picked` to, picked in yazi or typed, and which
+    of the names of `picked` are in it already."""
+    chosen, _ = browse_there(name, machine, machine["remote_dir"])
+    folder = chosen and folder_of(chosen, posixpath)
+    while True:
+        folder = folder or ask(f"To (a folder on {name})", default=machine["remote_dir"])
+        taken = taken_there(name, machine, folder, picked)
+        if taken is not None:
+            return folder, taken
+        complain(f"{folder} is a file on {name}, not a folder.")
+        folder = None
 
 
 def relative_to_home(path):
@@ -464,10 +543,11 @@ def quoted(paths):
 def transfer_here(move, dry_run):
     """Copy (cp) or move (mv) on this computer."""
     picked, _ = sources_here()
-    sources = [path for path, _ in picked]
     if move:
-        check_movable_here(sources)
+        check_movable_here([path for path, _ in picked])
     target = folder_here()
+    picked = ask_to_replace(picked, taken_here(target, picked), move)
+    sources = [path for path, _ in picked]
     if move:
         command = ["mv", *sources, target]
     else:
@@ -479,10 +559,11 @@ def transfer_here(move, dry_run):
 def plan_within(name, machine, move):
     """cp or mv from one place on the machine to another, run there over ssh."""
     picked, home = sources_there(name, machine)
-    sources = [path for path, _ in picked]
     if move:
-        check_movable_there(sources, home)
-    target = folder_there(name, machine)
+        check_movable_there([path for path, _ in picked], home)
+    target, taken = folder_there(name, machine, picked)
+    picked = ask_to_replace(picked, taken, move)
+    sources = [path for path, _ in picked]
     if move:
         return on_the_machine(machine, "mv", "--", *quoted(sources + [target]))
     # cp -r is harmless for a file, so a typed path, which only the machine could check, has it.
@@ -513,7 +594,7 @@ def plan_transfer(name, machine, move):
             hint = f"{source} is {'a folder' if is_dir else 'a file'} on this computer"
         if move:
             check_movable_here([path for path, _ in picked])
-        target = folder_there(name, machine)
+        target, taken = folder_there(name, machine, picked)
     else:
         picked, home = sources_there(name, machine)
         source, is_dir = picked[0]
@@ -522,6 +603,7 @@ def plan_transfer(name, machine, move):
         if move:
             check_movable_there([path for path, _ in picked], home)
         target = folder_here()
+        taken = taken_here(target, picked)
 
     if hint is None:
         # Whatever was picked in yazi is known to be a folder or a file: no need to ask.
@@ -537,6 +619,7 @@ def plan_transfer(name, machine, move):
             [("Yes", "copy the whole folder, with everything in it (-r)"), ("No", "copy one file")],
             default=0 if folder is None or folder else 1,
         ) == 0
+    picked = ask_to_replace(picked, taken, move)
 
     command = ["scp"] + (["-r"] if folder else [])
     if machine["port"] != 22:
@@ -563,7 +646,7 @@ def plan_transfer(name, machine, move):
 
 def transfer_there(name, machine, move, dry_run):
     """Copy or move to, from or within a machine."""
-    print(paint(f"Machine: {name}", 2))
+    note("Machine", name)
     return carry_out(plan_transfer(name, machine, move), dry_run)
 
 

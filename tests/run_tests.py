@@ -297,6 +297,18 @@ def start_sending(term, path):
     term.type(path + "\r")
 
 
+def say_yes_to_overwriting(term, *names):
+    """Check that copyto names what is there already, then answer Yes. Yes comes first,
+    and the answer offered is the one below it: No, or Cancel when nothing would be left."""
+    term.expect("Overwrite")
+    question = term.text.split("Already there:")[-1]
+    assert all(name in question for name in names), term.text
+    assert "> Yes" not in question, "Yes must not be the answer offered"
+    term.up()
+    term.expect("> Yes")
+    term.enter()
+
+
 def start_fetching(term, path):
     """Choose to copy with a machine, pick the first one, choose to fetch, and type the
     path on it."""
@@ -592,7 +604,9 @@ def sending_the_same_folder_again_updates_it(sandbox):
     put(sandbox.remote / "drone", files)  # what the earlier copy left on the machine
     term = sandbox.start()
     start_sending(term, "~/drone")
-    term.answer_by_entering("To (a folder on pi)", "copy the whole folder", "Run it?")
+    term.answer_by_entering("To (a folder on pi)", "copy the whole folder")
+    say_yes_to_overwriting(term, "drone")
+    term.answer_by_entering("Run it?")
     assert term.finish() == 0, term.text
     assert contents(sandbox.remote / "drone") == files | {"clip.mp4": "new"}, term.text
 
@@ -607,8 +621,9 @@ def fetching_the_same_folder_again_updates_it(sandbox):
     put(sandbox.here / "photos", old)  # what the earlier copy left here
     term = sandbox.start()
     start_fetching(term, "~/photos")
-    term.answer_by_entering("To (a folder on this computer", "copy the whole folder", "Run it?")
-    term.enter()
+    term.answer_by_entering("To (a folder on this computer", "copy the whole folder")
+    say_yes_to_overwriting(term, "photos")
+    term.answer_by_entering("Run it?")
     assert term.finish() == 0, term.text
     assert contents(sandbox.here / "photos") == files | old, term.text
     assert not (sandbox.here / "photos" / "photos").exists(), "the folder must not be nested"
@@ -1098,6 +1113,149 @@ def moving_a_folder_holding_the_machines_home_is_refused(sandbox):
     assert term.finish() == 1, term.text
     assert "will not move the machine's home folder" in term.text, term.text
     assert sandbox.remote.exists()
+
+
+# ------------------------------------------------------------------ what is there already
+
+
+@copies
+@test
+def sending_over_a_file_already_there_asks_first(sandbox):
+    sandbox.machine()
+    (sandbox.here / "README.md").write_text("# new")
+    (sandbox.remote / "README.md").write_text("# old")
+    term = sandbox.start()
+    start_sending(term, "README.md")
+    term.answer_by_entering("To (a folder on pi)", "copy one file")
+    term.expect("> Cancel")  # with nothing else to copy, Cancel is the answer offered
+    assert "Already there: README.md" in term.text, term.text
+    assert "Run it?" not in term.text, "the question comes before the command"
+    term.enter()
+    assert term.finish() == 130, term.text
+    assert (sandbox.remote / "README.md").read_text() == "# old"
+
+
+@copies
+@test
+def saying_yes_writes_over_it(sandbox):
+    sandbox.machine()
+    (sandbox.here / "README.md").write_text("# new")
+    (sandbox.remote / "README.md").write_text("# old")
+    term = sandbox.start()
+    start_sending(term, "README.md")
+    term.answer_by_entering("To (a folder on pi)", "copy one file")
+    say_yes_to_overwriting(term, "README.md")
+    term.answer_by_entering("Run it?")
+    assert term.finish() == 0, term.text
+    assert (sandbox.remote / "README.md").read_text() == "# new"
+
+
+@copies
+@test
+def saying_no_copies_only_what_is_not_there(sandbox):
+    sandbox.machine()
+    put(sandbox.here, {"a.txt": "new a", "b.txt": "new b"})
+    put(sandbox.remote / "inbox", {"a.txt": "old a"})
+    sandbox.picks(["a.txt", "b.txt"], ["inbox"])
+    term = sandbox.start()
+    term.answer_by_entering("What", "Machine", "Direction")
+    term.expect("leave them as they are, and copy the other one")
+    term.enter()  # No, which is offered
+    term.expect("Run it?")
+    inbox = str(sandbox.remote / "inbox")
+    assert scp(str(sandbox.here / "b.txt"), f"pi@pi.local:{inbox}") in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.remote / "inbox") == {"a.txt": "old a", "b.txt": "new b"}
+
+
+@test
+def a_move_keeps_the_original_of_what_it_leaves_alone(sandbox):
+    put(sandbox.here, {"notes.txt": "new", "clips/a.mp4": "video", "archive/notes.txt": "old"})
+    sandbox.picks(["notes.txt", "clips"], ["archive"])
+    term = sandbox.start("mv")
+    term.expect("Overwrite")
+    term.enter()  # No
+    term.expect("Run it?")
+    clips, archive = str(sandbox.here / "clips"), str(sandbox.here / "archive")
+    assert shlex.join(["mv", clips, archive]) in term.text, term.text
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.here) == {
+        "notes.txt": "new", "archive/notes.txt": "old", "archive/clips/a.mp4": "video"
+    }
+
+
+@copies
+@test
+def fetching_over_a_file_here_asks_first(sandbox):
+    sandbox.machine()
+    put(sandbox.remote / "logs", {"app.log": "new"})
+    (sandbox.here / "app.log").write_text("old")
+    sandbox.picks(["logs/app.log"], [])
+    term = sandbox.start("pi")
+    term.expect("Direction")
+    term.down()
+    term.enter()
+    term.answer_by_entering("To (a folder on this computer")
+    say_yes_to_overwriting(term, "app.log")
+    term.answer_by_entering("Run it?")
+    assert term.finish() == 0, term.text
+    assert (sandbox.here / "app.log").read_text() == "new"
+
+
+@test
+def copying_within_a_machine_over_a_folder_asks_first(sandbox):
+    sandbox.machine()
+    put(sandbox.remote / "photos", {"a.jpg": "new"})
+    put(sandbox.remote / "backup" / "photos", {"a.jpg": "old", "b.jpg": "old"})
+    sandbox.picks(["photos"], ["backup"])
+    term = sandbox.start("pi")
+    choose_within(term)
+    say_yes_to_overwriting(term, "photos")
+    term.answer_by_entering("Run it?")
+    assert term.finish() == 0, term.text
+    assert contents(sandbox.remote / "backup" / "photos") == {"a.jpg": "new", "b.jpg": "old"}
+
+
+@test
+def a_file_typed_as_the_folder_on_the_machine_is_asked_about_again(sandbox):
+    sandbox.machine()
+    (sandbox.here / "README.md").write_text("# hi")
+    (sandbox.remote / "notes.txt").write_text("keep me")
+    term = sandbox.start("-n")
+    start_sending(term, "README.md")
+    term.expect("To (a folder on pi)")
+    term.type("notes.txt\r")
+    term.expect("notes.txt is a file on pi, not a folder.")
+    term.type("~\r")
+    term.answer_by_entering("copy one file")
+    assert term.finish() == 0, term.text
+    assert scp(str(sandbox.here / "README.md"), "pi@pi.local:~") in term.text, term.text
+    assert (sandbox.remote / "notes.txt").read_text() == "keep me"
+
+
+@test
+def a_skipped_run_leaves_a_tidy_record(sandbox):
+    sandbox.machine()
+    put(sandbox.here, {"a.txt": "a", "b.txt": "b"})
+    put(sandbox.remote / "inbox", {"a.txt": "old"})
+    sandbox.picks(["a.txt", "b.txt"], ["inbox"])
+    term = sandbox.start("pi", "-n")
+    term.answer_by_entering("Direction", "Overwrite")
+    assert term.finish() == 0, term.text
+    a, b, inbox = str(sandbox.here / "a.txt"), str(sandbox.here / "b.txt"), str(sandbox.remote / "inbox")
+    assert term.visible.splitlines() == [
+        "Machine: pi",
+        "Direction: Send to pi",
+        f"From: {a}",
+        f"      {b}",
+        f"To: {inbox}",
+        "Folder: No",
+        "Already there: a.txt",
+        "Overwrite: No",
+        scp(b, f"pi@pi.local:{inbox}"),
+    ], term.visible
 
 
 # ------------------------------------------------------------------ other commands
