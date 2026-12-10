@@ -5,6 +5,8 @@
 #
 #   COPYTO_TEST_LOG     file to append the arguments to
 #   COPYTO_TEST_REMOTE  folder standing in for the other machine's home folder
+#   COPYTO_TEST_HOSTS   folder that may hold a home folder for a machine of its own,
+#                       named after its host; with <host>.down there, it cannot be reached
 #   SFTP_SERVER         the real sftp-server program
 printf '%s\n' "$*" >> "$COPYTO_TEST_LOG"
 
@@ -16,13 +18,24 @@ while [ $# -gt 0 ]; do          # drop ssh's own options: what is left starts wi
         *) break ;;
     esac
 done
-shift                            # the host name
+host=${1#*@}                     # the host name, less any user@ in front
+shift
+if [ -e "$COPYTO_TEST_HOSTS/$host.down" ]; then
+    echo "ssh: connect to host $host port 22: Connection timed out" >&2
+    exit 255
+fi
+far=$COPYTO_TEST_REMOTE
+if [ -d "$COPYTO_TEST_HOSTS/$host" ]; then
+    far=$COPYTO_TEST_HOSTS/$host
+fi
 
 if [ "$1" = sftp ]; then
     # OpenSSH 9 and newer: scp asks for the sftp service and sends the paths itself.
-    exec "$SFTP_SERVER" -d "$COPYTO_TEST_REMOTE"
+    exec "$SFTP_SERVER" -d "$far"
 fi
 
 # Older scp, and copyto opening yazi there: a shell command for the other machine,
-# whose home folder is the stand-in one.
-cd "$COPYTO_TEST_REMOTE" && HOME="$COPYTO_TEST_REMOTE" exec sh -c "$*"
+# whose home folder is the stand-in one. Its PATH holds the stand-ins and the system's
+# own programs, and not whatever is installed for the person running the tests.
+PATH="$(dirname "$0"):/usr/bin:/bin"
+cd "$far" && HOME="$far" exec sh -c "$*"

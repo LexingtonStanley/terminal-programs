@@ -14,6 +14,7 @@ real command (`cp`, `mv`, `scp` or `ssh`) is shown before it runs.
     copyto list          show the saved machines
     copyto forget pi     forget a saved machine
     copyto edit          open the saved machines in your text editor
+    copyto share         put the same machines on all of them, and copyto too
     copyto -n            print the command instead of running it
 
 ## Install
@@ -135,13 +136,43 @@ work.
 
 ## Saved machines
 
-Machines live in `~/.config/copyto/machines.json`, which `copyto add` fills in:
+Machines live in `~/.config/copyto/machines.json`. `copyto add` saves one, and so does
+**Add a machine** at the bottom of the Machine menu, which then carries on with it:
 
     {"machines": {"pi": {"host": "pi.local", "user": "pi", "port": 22,
                          "key": null, "remote_dir": "~"}}}
 
 `key` is an SSH key file to use, or `null` to let ssh pick. `remote_dir` is the
 folder offered as the place to send to.
+
+## The same machines on all of them
+
+    $ copyto share
+    How do your other machines reach this computer? (asked only once)
+    Name for this computer [laptop]
+    Host name or IP address [laptop]
+    Username [me]
+    SSH port [22]
+    Folder to copy into by default (on this computer) [~]
+    Install copyto on pi too, in ~/.local/bin?
+    nas: has the list
+    pi: has the list, and copyto
+    The list: laptop, nas, pi
+
+`copyto share` puts one list on every saved machine, so each of them can copy with
+all the others. This computer is in it too, under the name you give it the first
+time; each machine leaves itself out of its own menu (`copyto list` marks it).
+
+- A machine one of them has saved that this list lacks is added to it, and shared on.
+  Where two lists differ about the same name, the one you run `share` on wins.
+- copyto is installed on any machine without it, once you say yes. It needs only
+  Python 3 there, which most Linux machines have.
+- One that cannot be reached is left out and said so; run `copyto share` again once
+  it is on. A list there that cannot be read is left alone.
+- `copyto add` offers to share straight after, and `copyto forget` offers to forget
+  the machine on the others too, so the lists stay the same.
+- `key` is a path, read on each machine; where the file is missing, ssh says so and
+  carries on with its usual keys.
 
 ## Tests
 

@@ -220,12 +220,13 @@ class Sandbox:
         self.home = root / "home"  # this computer's home folder, with copyto's saved machines
         self.here = root / "here"  # the folder copyto is started in
         self.remote = root / "far side"  # the other machine's home folder
+        self.hosts = root / "hosts"  # home folders for machines that have one of their own
         self.log = root / "ssh calls"
         self.yazi_log = root / "yazi calls"
         self.queued_picks = root / "picks"
         self.bin = root / "bin"
         self.saved = self.home / ".config" / "copyto" / "machines.json"
-        for folder in (self.home, self.here, self.remote):
+        for folder in (self.home, self.here, self.remote, self.hosts):
             folder.mkdir(parents=True)
         self.bin.mkdir()
         # scp, ssh and yazi are swapped for stand-ins; the PATH is what copyto searches.
@@ -244,6 +245,7 @@ class Sandbox:
             LANG="C.UTF-8",
             COPYTO_TEST_LOG=str(self.log),
             COPYTO_TEST_REMOTE=str(self.remote),
+            COPYTO_TEST_HOSTS=str(self.hosts),
             COPYTO_TEST_SCP=REAL_SCP,
             COPYTO_TEST_SSH=str(self.bin / "ssh"),
             COPYTO_TEST_PICKS=str(self.queued_picks),
@@ -270,6 +272,32 @@ class Sandbox:
         saved.setdefault("machines", {})[name] = fields | settings
         self.saved.parent.mkdir(parents=True, exist_ok=True)
         self.saved.write_text(json.dumps(saved))
+
+    def far_machine(self, host, this=None, machines=None, copyto=False):
+        """A home folder of its own for the machine at `host`, rather than the shared
+        far side. `this`, `machines` and `copyto` set up what copyto has there."""
+        home = self.hosts / host
+        saved = home / ".config" / "copyto"
+        saved.mkdir(parents=True)
+        if this:
+            (saved / "this").write_text(this + "\n")
+        if machines is not None:
+            (saved / "machines.json").write_text(
+                machines if isinstance(machines, str) else json.dumps({"machines": machines})
+            )
+        if copyto:
+            put(home / ".local" / "bin", {"copyto": "#!/bin/sh\n"})
+            (home / ".local" / "bin" / "copyto").chmod(0o755)
+        return home
+
+    def cut_off(self, host):
+        """Make the machine at `host` impossible to reach."""
+        (self.hosts / f"{host}.down").touch()
+
+    def this_is(self, name, **settings):
+        """Save this computer as `name`, as `copyto share` does the first time."""
+        self.machine(name, **settings)
+        (self.saved.parent / "this").write_text(name + "\n")
 
     def start(self, *args, rows=ROWS):
         return Terminal(args, self, rows=rows)
@@ -1277,6 +1305,8 @@ def add_saves_a_machine(sandbox):
     term.expect("Saved pi.")
     term.expect("Test the connection")
     term.type("n")  # skip trying the connection
+    term.expect("Share the list with your other machines")
+    term.type("n")
     assert term.finish() == 0, term.text
     saved = json.loads(sandbox.saved.read_text())
     assert saved == {
@@ -1308,6 +1338,8 @@ def add_can_try_the_connection(sandbox):
     term.expect("Test the connection")
     term.enter()
     term.expect("Connected to pi.")
+    term.expect("Share the list with your other machines")
+    term.type("n")
     assert term.finish() == 0, term.text
     # Pressing Enter at the username keeps this computer's own user name.
     user = getpass.getuser()
@@ -1377,8 +1409,172 @@ def an_unknown_name_is_an_error_when_nothing_is_saved_yet(sandbox):
 def help_prints_the_commands(sandbox):
     status, output = sandbox.run("--help")
     assert status == 0, output
-    for word in ("copyto add", "copyto list", "copyto smv", "copyto cp", "copyto mv", "--dry-run"):
+    for word in ("copyto add", "copyto list", "copyto smv", "copyto cp", "copyto mv",
+                 "copyto share", "--dry-run"):
         assert word in output, output
+
+
+# ------------------------------------------------------------------ several machines
+
+
+def answer_add_questions(term, name, host):
+    for question, answer in [
+        ("Short name", name),
+        ("Host name or IP address", host),
+        ("Username", "me"),
+        ("SSH port", ""),
+        ("SSH key file", ""),
+        ("Folder to copy into", ""),
+    ]:
+        term.expect(question)
+        term.type(answer + "\r")
+
+
+@test
+def the_machine_menu_adds_another_and_carries_on_with_it(sandbox):
+    sandbox.machine()
+    term = sandbox.start("-n")
+    term.answer_by_entering("What")
+    term.expect("Add a machine")
+    term.down()
+    term.expect("> Add a machine")
+    term.enter()
+    answer_add_questions(term, "nas", "nas.local")
+    term.expect("Test the connection")
+    term.type("n")
+    term.expect("copyto share")  # how to put it on the other machines, without asking now
+    term.expect("Direction")
+    assert "Machine: nas" in term.text, term.text
+    term.stop()
+    assert set(json.loads(sandbox.saved.read_text())["machines"]) == {"nas", "pi"}
+
+
+@test
+def the_first_machine_added_is_used_straight_away(sandbox):
+    term = sandbox.start("-n")
+    term.answer_by_entering("What", "Add one now?")
+    answer_add_questions(term, "pi", "pi.local")
+    term.expect("Test the connection")
+    term.type("n")
+    term.expect("Direction")
+    assert "Machine: pi" in term.text, term.text
+    term.stop()
+
+
+@test
+def share_puts_the_list_and_copyto_on_every_machine(sandbox):
+    sandbox.machine()
+    sandbox.machine("nas", host="nas.local", user="me")
+    pi, nas = sandbox.far_machine("pi.local"), sandbox.far_machine("nas.local")
+    term = sandbox.start("share")
+    for question, answer in [
+        ("Name for this computer", "laptop"),
+        ("Host name or IP address", "laptop.local"),
+        ("Username", "lex"),
+        ("SSH port", ""),
+        ("Folder to copy into", ""),
+    ]:
+        term.expect(question)
+        term.type(answer + "\r")
+    term.expect("Install copyto on nas, pi too")
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert "The list: laptop, nas, pi" in term.text, term.text
+    saved = json.loads(sandbox.saved.read_text())
+    assert saved["machines"]["laptop"] == {
+        "host": "laptop.local", "user": "lex", "port": 22, "key": None, "remote_dir": "~"
+    }, saved
+    assert (sandbox.saved.parent / "this").read_text() == "laptop\n"
+    for home, name in [(pi, "pi"), (nas, "nas")]:
+        assert json.loads((home / ".config/copyto/machines.json").read_text()) == saved
+        assert (home / ".config/copyto/this").read_text() == f"{name}\n"
+        installed = home / ".local/bin/copyto"
+        assert installed.read_text() == PROGRAM.read_text(), "copyto itself goes there"
+        assert os.access(installed, os.X_OK)
+
+
+@test
+def each_machine_leaves_itself_out(sandbox):
+    sandbox.this_is("laptop", host="laptop.local")
+    sandbox.machine()
+    term = sandbox.start()
+    term.answer_by_entering("What")
+    term.expect("Add a machine")
+    menu = term.text.split("Machine")[-1]
+    assert "pi.local" in menu and "laptop" not in menu, term.text
+    term.stop()
+    status, output = sandbox.run("laptop")
+    assert status == 1 and "is this computer" in output, output
+    status, output = sandbox.run("list")
+    assert "laptop.local   into ~   (this computer)" in output, output
+
+
+@test
+def share_adds_what_the_others_have_saved(sandbox):
+    sandbox.this_is("laptop", host="laptop.local", user="lex")
+    sandbox.machine()
+    sandbox.far_machine("pi.local", this="pi", copyto=True, machines={
+        "pi": {"host": "localhost", "user": "pi"},  # how pi reaches itself: left out
+        "thinkpad": {"host": "laptop.local", "user": "lex"},  # this computer, by another name
+        "box": {"host": "box.local", "user": "me", "port": 2222},
+    })
+    box = sandbox.far_machine("box.local")
+    term = sandbox.start("share")
+    term.expect("Install copyto on box too")
+    term.type("n")
+    assert term.finish() == 0, term.text
+    assert "pi: has box saved, so it is added to the list" in term.text, term.text
+    saved = json.loads(sandbox.saved.read_text())
+    assert sorted(saved["machines"]) == ["box", "laptop", "pi"], saved
+    assert saved["machines"]["pi"]["host"] == "pi.local", "this computer's entries win"
+    assert json.loads((box / ".config/copyto/machines.json").read_text()) == saved
+    assert not (box / ".local/bin/copyto").exists(), "asked not to install"
+
+
+@test
+def share_leaves_out_a_machine_it_cannot_reach(sandbox):
+    sandbox.this_is("laptop")
+    sandbox.machine()
+    sandbox.machine("nas", host="nas.local")
+    pi = sandbox.far_machine("pi.local", copyto=True)
+    sandbox.cut_off("nas.local")
+    status, output = sandbox.run("share")
+    assert status == 0, output
+    assert "nas: could not connect, so it is left out this time." in output, output
+    assert set(json.loads((pi / ".config/copyto/machines.json").read_text())["machines"]) == {
+        "laptop", "nas", "pi"
+    }
+
+
+@test
+def share_leaves_a_list_it_cannot_read_alone(sandbox):
+    sandbox.this_is("laptop")
+    sandbox.machine()
+    pi = sandbox.far_machine("pi.local", copyto=True, machines="{not json")
+    status, output = sandbox.run("share")
+    assert status == 1, output
+    assert "pi: what copyto has saved there cannot be read" in output, output
+    assert (pi / ".config/copyto/machines.json").read_text() == "{not json"
+
+
+@test
+def forget_can_forget_on_the_other_machines_too(sandbox):
+    sandbox.this_is("laptop")
+    sandbox.machine()
+    sandbox.machine("nas", host="nas.local")
+    everything = json.loads(sandbox.saved.read_text())["machines"]
+    pi = sandbox.far_machine("pi.local", this="pi", copyto=True, machines=everything)
+    nas = sandbox.far_machine("nas.local", this="nas", copyto=True, machines=everything)
+    term = sandbox.start("forget", "nas")
+    term.expect("Forget nas on your other machines too?")
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert "pi: has the list" in term.text, term.text
+    assert set(json.loads(sandbox.saved.read_text())["machines"]) == {"laptop", "pi"}
+    assert set(json.loads((pi / ".config/copyto/machines.json").read_text())["machines"]) == {
+        "laptop", "pi"
+    }, "pi's list must not bring nas back, nor keep it"
+    assert "nas" in json.loads((nas / ".config/copyto/machines.json").read_text())["machines"]
 
 
 def main():

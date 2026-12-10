@@ -16,6 +16,8 @@ a machine you have saved (with scp and ssh).
     copyto forget <machine>
                          forget a saved machine
     copyto edit          open the saved machines in your text editor
+    copyto share         put the same saved machines on every one of them, and
+                         copyto itself where it is missing
     copyto help          show this help
 
     -n, --dry-run        print the command instead of running it
@@ -41,6 +43,7 @@ import secrets
 import shlex
 import shutil
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -99,13 +102,31 @@ def load_machines():
         sys.exit(f"copyto: cannot read {CONFIG_FILE} ({error!r}). Fix it with `copyto edit`.")
 
 
+def machines_text(machines):
+    """The saved machines as they are written to machines.json, here and elsewhere."""
+    return json.dumps({"machines": machines}, indent=2) + "\n"
+
+
 def save_machines(machines):
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
     temporary = CONFIG_FILE + ".tmp"
     with open(temporary, "w", encoding="utf-8") as file:
-        json.dump({"machines": machines}, file, indent=2)
-        file.write("\n")
+        file.write(machines_text(machines))
     os.replace(temporary, CONFIG_FILE)
+
+
+# When the same list is on several machines, it holds each of them, this one included.
+# This file names the one in the list that is this computer, which its menus leave out.
+THIS_FILE = os.path.join(os.path.dirname(CONFIG_FILE), "this")
+
+
+def this_machine():
+    """The name this computer has in the saved machines, if it has one."""
+    try:
+        with open(THIS_FILE, encoding="utf-8") as file:
+            return file.read().strip() or None
+    except FileNotFoundError:
+        return None
 
 
 def address(machine):
@@ -202,11 +223,16 @@ def choose(heading, options, default=0, hotkeys=None):
     return index
 
 
+def say(text):
+    """Print a line between questions."""
+    global AT_LINE_START
+    print(text)
+    AT_LINE_START = True
+
+
 def note(heading, *answers):
     """A record of an answer, such as 'Folder: Yes'; several answers go one to a line."""
-    global AT_LINE_START
-    print(f"{paint(heading + ':', 2)} " + ("\n" + " " * (len(heading) + 2)).join(answers))
-    AT_LINE_START = True
+    say(f"{paint(heading + ':', 2)} " + ("\n" + " " * (len(heading) + 2)).join(answers))
 
 
 def pick(heading, options, **settings):
@@ -681,43 +707,200 @@ def carry_out(commands, dry_run):
     return 0
 
 
+# ---------------------------------------------------------------- sharing the list
+#
+# `copyto share` puts one list of machines on all of them, this computer's entry
+# included, so that each can copy with all the others. Each machine's own entry is
+# left out of its menus by the file next to its list that names it.
+
+# Run by python3 on a machine: what copyto has there, as JSON.
+REMOTE_LOOK = """
+import json, os, shutil
+folder = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "copyto")
+def read(name):
+    try:
+        with open(os.path.join(folder, name), encoding="utf-8") as file:
+            return file.read()
+    except FileNotFoundError:
+        return None
+installed = shutil.which("copyto") or os.access(os.path.expanduser("~/.local/bin/copyto"), os.X_OK)
+print(json.dumps({"installed": bool(installed), "this": (read("this") or "").strip(),
+                  "machines": read("machines.json")}))
+"""
+# Run by sh on a machine: save the list arriving on stdin, and $1 as that machine's name in it.
+REMOTE_SAVE = (
+    'c=${XDG_CONFIG_HOME:-$HOME/.config}/copyto; mkdir -p "$c" && '
+    'cat > "$c/machines.json.tmp" && mv -f "$c/machines.json.tmp" "$c/machines.json" && '
+    'printf "%s\\n" "$1" > "$c/this"'
+)
+# Run by sh on a machine: install the copyto arriving on stdin in ~/.local/bin.
+REMOTE_INSTALL = (
+    'b=$HOME/.local/bin; mkdir -p "$b" && cat > "$b/copyto.tmp" && '
+    'chmod 755 "$b/copyto.tmp" && mv -f "$b/copyto.tmp" "$b/copyto"'
+)
+
+
+def run_there(machine, words, **settings):
+    """Run `words` on the machine over ssh, giving up on it after 10 seconds unanswered."""
+    quiet = ("-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10")
+    return subprocess.run(
+        ssh_command(machine, *quiet) + [shlex.join(words)], text=True, **settings
+    )
+
+
+def ask_about_this_machine(machines):
+    """The first time the list is shared: how the other machines reach this one."""
+    say(paint("How do your other machines reach this computer? (asked only once)", 2))
+    host = socket.gethostname()
+    name = ask_name("Name for this computer", (), default=host.split(".")[0])
+    if name in machines:
+        say(paint(f"(the {name} already saved is taken to be this computer)", 2))
+    else:
+        machines[name] = normalise({
+            "host": ask("Host name or IP address", default=host),
+            "user": ask("Username", default=getpass.getuser()),
+            "port": ask_port(),
+            "remote_dir": ask("Folder to copy into by default (on this computer)", default="~"),
+        })
+        save_machines(machines)
+    with open(THIS_FILE, "w", encoding="utf-8") as file:
+        file.write(name + "\n")
+    return name
+
+
+def look_at(name, machine):
+    """What copyto has on the machine, or None when it cannot be found out."""
+    found = run_there(machine, ["python3", "-c", REMOTE_LOOK],
+                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if found.returncode == 255:
+        complain(f"{name}: could not connect, so it is left out this time.")
+        return None
+    if found.returncode == 127:
+        complain(f"{name}: has no python3, which copyto needs, so it is left out.")
+        return None
+    try:
+        if found.returncode:
+            raise ValueError
+        found = json.loads(found.stdout)
+        saved = json.loads(found["machines"])["machines"] if found["machines"] else {}
+        found["machines"] = {other: normalise(entry) for other, entry in saved.items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        complain(f"{name}: what copyto has saved there cannot be read, so it is left alone."
+                 " Fix it there with `copyto edit`.")
+        return None
+    return found
+
+
+def cmd_share(_, forgotten=None):
+    """Put the same list of machines on all of them, adding to it any that one of them
+    has saved and this list has not, and install copyto where it is missing. A machine
+    `forgotten` here is taken off every list."""
+    this = this_machine() or ask_about_this_machine(load_machines())
+    machines = load_machines()
+    if not any(name != this for name in machines):
+        say("No other machines saved yet. Add one with `copyto add`.")
+        return 0
+
+    found, waiting = {}, sorted(name for name in machines if name != this)
+    while waiting:
+        name = waiting.pop(0)
+        look = look_at(name, machines[name])
+        if look is None:
+            continue
+        found[name] = look
+        for other, entry in sorted(look["machines"].items()):
+            # Its own entry, one forgotten, and one known here under another name stay out.
+            same = (entry["host"], entry["user"])
+            if other in machines or other in (look["this"], forgotten) \
+                    or any((e["host"], e["user"]) == same for e in machines.values()):
+                continue
+            machines[other] = entry
+            waiting.append(other)
+            say(f"{name}: has {other} saved, so it is added to the list")
+    save_machines(machines)
+    if not found:
+        return 1
+
+    missing = [name for name in found if not found[name]["installed"]]
+    install = (
+        bool(missing) and forgotten is None
+        and confirm(f"Install copyto on {', '.join(missing)} too, in ~/.local/bin?")
+    )
+    with open(os.path.realpath(__file__), encoding="utf-8") as file:
+        program = file.read()
+    text, failed = machines_text(machines), 0
+    for name in found:
+        added = ""
+        if install and name in missing:
+            if run_there(machines[name], ["sh", "-c", REMOTE_INSTALL], input=program).returncode:
+                complain(f"{name}: could not install copyto there.")
+            else:
+                added = ", and copyto"
+        if run_there(machines[name], ["sh", "-c", REMOTE_SAVE, "sh", name], input=text).returncode:
+            complain(f"{name}: could not save the list there.")
+            failed += 1
+        else:
+            say(paint(f"{name}: has the list{added}", 32))
+    say(f"The list: {', '.join(sorted(machines))}")
+    return 1 if failed else 0
+
+
 # ---------------------------------------------------------------- commands
 
 
-def cmd_add(_):
-    machines = load_machines()
+def ask_name(question, taken, default=None):
+    """A name for a machine: one word, and neither a copyto command nor in `taken`."""
     while True:
-        name = ask("Short name for the machine (e.g. pi, nas, work)")
-        taken = name in COMMANDS or name in OPERATIONS or name in machines
-        if not taken and not any(c.isspace() for c in name):
-            break
+        name = ask(question, default=default)
+        if name not in COMMANDS and name not in OPERATIONS and name not in taken \
+                and not any(c.isspace() for c in name):
+            return name
         complain("That name is taken; pick one word that is not a copyto command.")
+
+
+def ask_port():
+    while True:
+        try:
+            return int(ask("SSH port", default="22"))
+        except ValueError:
+            complain("The port is a number, such as 22.")
+
+
+def add_machine(offer_to_share):
+    """Ask about a machine, save it, and return its name."""
+    machines = load_machines()
+    name = ask_name("Short name for the machine (e.g. pi, nas, work)", machines)
     machine = {
         "host": ask("Host name or IP address"),
         "user": ask("Username", default=getpass.getuser()),
+        "port": ask_port(),
+        "key": ask("SSH key file", default="", paths=True) or None,
+        "remote_dir": ask("Folder to copy into by default (on the machine)", default="~"),
     }
-    while True:
-        try:
-            machine["port"] = int(ask("SSH port", default="22"))
-            break
-        except ValueError:
-            complain("The port is a number, such as 22.")
-    machine["key"] = ask("SSH key file", default="", paths=True) or None
-    machine["remote_dir"] = ask("Folder to copy into by default (on the machine)", default="~")
-
     machines[name] = machine
     save_machines(machines)
     print(f"Saved {name}.")
 
+    connected = None
     if confirm(f"Test the connection to {name} now?", default=True):
         print(paint("(ssh may ask for your password, and whether to trust the machine)", 2))
         test = ["ssh", "-p", str(machine["port"]), "-o", "ConnectTimeout=10"]
         if machine["key"]:
             test += ["-i", os.path.expanduser(machine["key"])]
-        if subprocess.run(test + [address(machine), "true"]).returncode == 0:
+        connected = subprocess.run(test + [address(machine), "true"]).returncode == 0
+        if connected:
             print(paint(f"Connected to {name}.", 32))
         else:
             complain(f"Could not connect to {name}. Change the details with `copyto edit`.")
+    if not offer_to_share:
+        print(paint("(`copyto share` puts it on your other machines too)", 2))
+    elif connected is not False and confirm("Share the list with your other machines too?"):
+        cmd_share([])
+    return name
+
+
+def cmd_add(_):
+    add_machine(offer_to_share=True)
 
 
 def cmd_list(_):
@@ -725,9 +908,10 @@ def cmd_list(_):
     if not machines:
         print("No machines saved yet. Add one with `copyto add`.")
         return
-    names = sorted(machines)
+    names, this = sorted(machines), this_machine()
     for name in names:
-        print(f"{name:<{max(map(len, names))}}  {describe(machines[name])}")
+        here = "   (this computer)" if name == this else ""
+        print(f"{name:<{max(map(len, names))}}  {describe(machines[name])}{here}")
 
 
 def cmd_forget(args):
@@ -739,6 +923,12 @@ def cmd_forget(args):
     del machines[args[0]]
     save_machines(machines)
     print(f"Removed {args[0]}.")
+    this = this_machine()
+    if args[0] == this:  # this computer: the next share asks about it again
+        os.remove(THIS_FILE)
+    elif this and sys.stdin.isatty() and any(name != this for name in machines) \
+            and confirm(f"Forget {args[0]} on your other machines too?"):
+        return cmd_share([], forgotten=args[0])
 
 
 def cmd_edit(_):
@@ -761,6 +951,7 @@ COMMANDS = {
     "list": cmd_list,
     "forget": cmd_forget,
     "edit": cmd_edit,
+    "share": cmd_share,
     "help": cmd_help,
 }
 
@@ -788,20 +979,23 @@ def main(argv):
     if operation in ("cp", "mv"):
         return transfer_here(operation == "mv", dry_run)
 
-    machines = load_machines()
+    machines, this = load_machines(), this_machine()
     name = words[0] if words else None
     if name is not None and name not in machines:
         sys.exit(f"copyto: no machine called '{name}' (see `copyto list`)")
-    if not machines:
-        print("No machines saved yet.")
+    if name is not None and name == this:
+        sys.exit(f"copyto: {name} is this computer; use `copyto cp` or `copyto mv` here.")
+    names = sorted(n for n in machines if n != this)
+    if name is None and not names:
+        say("No machines saved yet.")
         if not confirm("Add one now?", default=True):
             return 0
-        cmd_add([])
-        machines = load_machines()
-    names = sorted(machines)
-    if name is None:
-        name = names[choose("Machine", [(n, describe(machines[n])) for n in names])]
-    return transfer_there(name, machines[name], operation == "smv", dry_run)
+        name = add_machine(offer_to_share=False)
+    elif name is None:
+        options = [(n, describe(machines[n])) for n in names]
+        index = choose("Machine", options + [("Add a machine", "save another one to copy with")])
+        name = names[index] if index < len(names) else add_machine(offer_to_share=False)
+    return transfer_there(name, load_machines()[name], operation == "smv", dry_run)
 
 
 if __name__ == "__main__":
