@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""A stand-in for yazi, used by tests/run_tests.py, here and on the far machine alike.
+
+copyto opens yazi to pick a path. This one picks without drawing anything: each run
+takes the next answer a test has queued, and writes it where yazi would, as yazi does
+(whole paths, one to a line, with no new line after the last).
+
+    COPYTO_TEST_PICKS     JSON file holding the queued answers. Each answer is a list of
+                          names inside the folder yazi opens in; [] leaves without
+                          picking, as q does. Once the queue is empty, nothing is picked.
+    COPYTO_TEST_YAZI_LOG  file to append the folder yazi opened in to
+"""
+
+import json
+import os
+import sys
+
+arguments = sys.argv[1:]
+chosen = next(arg.split("=", 1)[1] for arg in arguments if arg.startswith("--chooser-file="))
+start = next((arg for arg in arguments if not arg.startswith("-")), os.getcwd())
+
+with open(os.environ["COPYTO_TEST_YAZI_LOG"], "a", encoding="utf-8") as log:
+    log.write(start + "\n")
+
+queue = os.environ["COPYTO_TEST_PICKS"]
+try:
+    with open(queue, encoding="utf-8") as file:
+        answers = json.load(file)
+except FileNotFoundError:
+    answers = []
+answer = answers.pop(0) if answers else []
+with open(queue, "w", encoding="utf-8") as file:
+    json.dump(answers, file)
+
+if answer:
+    with open(chosen, "w", encoding="utf-8") as file:
+        file.write("\n".join(os.path.join(start, name) for name in answer))

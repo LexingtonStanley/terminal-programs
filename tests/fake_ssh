@@ -1,0 +1,28 @@
+#!/bin/sh
+# A stand-in for ssh, used by tests/run_tests.py. scp calls it in place of the real
+# ssh. It records what it was asked to do, then runs the far end of the copy on this
+# computer, so no second machine or network is needed.
+#
+#   COPYTO_TEST_LOG     file to append the arguments to
+#   COPYTO_TEST_REMOTE  folder standing in for the other machine's home folder
+#   SFTP_SERVER         the real sftp-server program
+printf '%s\n' "$*" >> "$COPYTO_TEST_LOG"
+
+while [ $# -gt 0 ]; do          # drop ssh's own options: what is left starts with the host
+    case "$1" in
+        -p|-o|-l|-i) shift 2 ;;  # these carry their value in the next argument
+        --) shift; break ;;
+        -*) shift ;;            # flags, and -o with its setting glued on
+        *) break ;;
+    esac
+done
+shift                            # the host name
+
+if [ "$1" = sftp ]; then
+    # OpenSSH 9 and newer: scp asks for the sftp service and sends the paths itself.
+    exec "$SFTP_SERVER" -d "$COPYTO_TEST_REMOTE"
+fi
+
+# Older scp, and copyto opening yazi there: a shell command for the other machine,
+# whose home folder is the stand-in one.
+cd "$COPYTO_TEST_REMOTE" && HOME="$COPYTO_TEST_REMOTE" exec sh -c "$*"

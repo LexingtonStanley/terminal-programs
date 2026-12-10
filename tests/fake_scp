@@ -1,0 +1,8 @@
+#!/bin/sh
+# A stand-in for scp, used by tests/run_tests.py: it runs the real scp and tells it to
+# use tests/fake_ssh in place of ssh. scp runs the ssh that was installed next to it,
+# not the one on the PATH, so this wrapper is what makes the swap possible.
+#
+#   COPYTO_TEST_SCP  the real scp
+#   COPYTO_TEST_SSH  the stand-in ssh, which runs the far end of the copy on this computer
+exec "$COPYTO_TEST_SCP" -S "$COPYTO_TEST_SSH" "$@"
