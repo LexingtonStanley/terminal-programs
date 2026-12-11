@@ -1,0 +1,10 @@
+{
+  "category": "Network",
+  "summary": "See whether a machine is up and reachable, and where the trouble is",
+  "actions": [
+    {"label": "Check a machine", "args": ["check"]},
+    {"label": "Is it this computer?", "args": ["me"]},
+    {"label": "Wait until it is up", "args": ["wait"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

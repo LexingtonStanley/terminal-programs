@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for ping, used by tests/run_tests.py. It answers as the test has set up,
+# printing what the real ping prints: see fake_tool.py.
+case $0 in */*) dir=${0%/*} ;; *) dir=. ;; esac
+exec python3 "$dir/fake_tool.py" ping "$@"
