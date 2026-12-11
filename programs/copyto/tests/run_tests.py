@@ -760,7 +760,8 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
     term.answer_by_entering("What", "Machine", "Direction")
     assert term.finish() == 0, term.text
     a, b, inbox = str(sandbox.here / "a.txt"), str(sandbox.here / "b.txt"), str(sandbox.remote / "inbox")
-    assert term.visible.splitlines() == [
+    lines = term.visible.splitlines()
+    assert lines[:8] == [
         "",  # the line the shell's prompt was on
         "What: Copy to, from or within a machine",
         "Machine: pi",
@@ -769,8 +770,8 @@ def a_picked_run_leaves_a_tidy_record(sandbox):
         f"      {b}",
         f"To: {inbox}",
         "Folder: No",
-        scp(a, b, f"pi@pi.local:{inbox}"),
     ], term.visible
+    assert "".join(lines[8:]) == scp(a, b, f"pi@pi.local:{inbox}"), term.visible  # long: it may wrap
 
 
 # ------------------------------------------------------------------ on this computer
@@ -865,10 +866,10 @@ def moves_a_folder_to_a_machine(sandbox):
     term.expect("From (on this computer")
     term.type("~/drone\r")
     term.answer_by_entering("To (a folder on pi)", "copy the whole folder")
-    term.expect("Run it?")
+    term.expect("Run it? This is a move: once copied, the original on this computer is deleted.")
     drone = str(sandbox.home / "drone")
     assert scp("-r", drone, "pi@pi.local:~") + " && " + shlex.join(["rm", "-r", drone]) in term.text, term.text
-    term.enter()
+    term.type("y")
     assert term.finish() == 0, term.text
     assert contents(sandbox.remote / "drone") == files
     assert not (sandbox.home / "drone").exists(), "a move takes the original away"
@@ -885,11 +886,11 @@ def moves_a_file_picked_on_a_machine_to_here(sandbox):
     term.down()
     term.enter()
     term.answer_by_entering("To (a folder on this computer")
-    term.expect("Run it?")
+    term.expect("Run it? This is a move: once copied, the original on pi is deleted.")
     log = str(sandbox.remote / "logs" / "app 1.log")
     delete = f'ssh pi@pi.local "rm -- {shlex.quote(log)}"'  # the path has spaces in
     assert scp(f"pi@pi.local:{log}", str(sandbox.here)) + " && " + delete in term.text, term.text
-    term.enter()
+    term.type("y")
     assert term.finish() == 0, term.text
     assert (sandbox.here / "app 1.log").read_text() == "line"
     assert not (sandbox.remote / "logs" / "app 1.log").exists(), "a move takes the original away"
@@ -906,7 +907,9 @@ def a_typed_path_on_the_machine_is_moved_from_its_home_folder(sandbox):
     term.enter()
     term.expect("From (on pi)")
     term.type("~/photos\r")
-    term.answer_by_entering("To (a folder on this computer", "copy the whole folder", "Run it?")
+    term.answer_by_entering("To (a folder on this computer", "copy the whole folder")
+    term.expect("Run it?")
+    term.type("y")
     assert term.finish() == 0, term.text
     assert contents(sandbox.here / "photos") == {"a.jpg": "a"}
     assert not (sandbox.remote / "photos").exists(), term.text
@@ -923,10 +926,51 @@ def a_move_whose_copy_fails_keeps_the_original(sandbox):
     term.type("README.md\r")
     term.expect("To (a folder on pi)")
     term.type("no/such/folder\r")
-    term.answer_by_entering("copy one file", "Run it?")
+    term.answer_by_entering("copy one file")
+    term.expect("Run it?")
+    term.type("y")
     assert term.finish() != 0, term.text
     assert "the original was left where it was" in term.text, term.text
     assert (sandbox.here / "README.md").read_text() == "# hi"
+
+
+@copies
+@test
+def a_move_offers_no_and_no_deletes_nothing(sandbox):
+    sandbox.machine()
+    (sandbox.here / "notes.txt").write_text("keep me")
+    term = sandbox.start("smv", "pi")
+    term.answer_by_entering("Direction")
+    term.expect("From (on this computer")
+    term.type("notes.txt\r")
+    term.answer_by_entering("To (a folder on pi)", "copy one file")
+    term.expect("Run it? This is a move: once copied, the original on this computer is deleted.")
+    term.expect("> No")
+    term.enter()
+    term.expect("Not run.")
+    assert term.finish() == 0, term.text
+    assert (sandbox.here / "notes.txt").read_text() == "keep me"
+    assert not (sandbox.remote / "notes.txt").exists(), "nothing was copied either"
+
+
+@copies
+@test
+def a_copy_to_a_machine_never_deletes_the_original(sandbox):
+    sandbox.machine()
+    (sandbox.here / "notes.txt").write_text("keep me")
+    term = sandbox.start()
+    choose_what(term, "Copy to, from")
+    term.answer_by_entering("Machine", "Direction")
+    term.expect("From (on this computer")
+    term.type("notes.txt\r")
+    term.answer_by_entering("To (a folder on pi)", "copy one file")
+    term.expect("Run it?")
+    assert "scp " in term.text and "&& rm" not in term.text and "&& ssh" not in term.text, term.text
+    term.expect("> Yes")
+    term.enter()
+    assert term.finish() == 0, term.text
+    assert (sandbox.remote / "notes.txt").read_text() == "keep me"
+    assert (sandbox.here / "notes.txt").read_text() == "keep me", "a copy leaves the original"
 
 
 @test

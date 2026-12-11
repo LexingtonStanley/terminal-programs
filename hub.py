@@ -6,6 +6,7 @@ under a name you choose; install.sh asks. See HELP for how it is used.
 
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -154,6 +155,21 @@ def read_key(fd):
     return names.get(key, key or "other")
 
 
+def fit(text):
+    """`text` cut to one line of the terminal, … marking the cut. A menu line that
+    wrapped would take two rows, and redrawing the menu would then start in the wrong
+    place. Colour codes are kept and not counted."""
+    room = shutil.get_terminal_size().columns - 1
+    parts = re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", text)
+    if sum(len(part) for part in parts[::2]) <= room:
+        return text
+    kept, left = [], room - 1
+    for at, part in enumerate(parts):
+        kept.append(part if at % 2 else part[:max(left, 0)])
+        left -= 0 if at % 2 else len(part)
+    return "".join(kept) + "…" + ("\x1b[0m" if len(parts) > 1 else "")
+
+
 def choose(heading, sections, filtering=False):
     """Offer the options in `sections`, a list of (title, [(label, note, value)]), and
     return the value picked. Up and down move, Enter picks, and Esc or q backs out.
@@ -178,7 +194,7 @@ def choose(heading, sections, filtering=False):
 
     try:
         termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
-        out.write("\x1b[?25l")
+        out.write("\x1b[?25l\x1b[?7l")  # hide the cursor, and cut long lines rather than wrap them
         while True:
             rows = matching()
             picks = [n for n, (_, value) in enumerate(rows) if value is not None]
@@ -192,7 +208,7 @@ def choose(heading, sections, filtering=False):
             title = paint(heading, 1)
             if filtering:
                 title += "   " + (paint(typed, 36) + "_" if typed else paint("(type to narrow it down)", 2))
-            out.write("\x1b[K" + title + "\n")
+            out.write("\x1b[K" + fit(title) + "\n")
             drawn = 1
             for n in range(first, min(first + visible, len(rows))):
                 text, value = rows[n]
@@ -202,10 +218,10 @@ def choose(heading, sections, filtering=False):
                         text = paint(f"  > {label:<{width}}", 1, 36) + "   " + paint(note, 2)
                     else:
                         text = f"    {label:<{width}}   " + paint(note, 2)
-                out.write("\x1b[K" + text + "\n")
+                out.write("\x1b[K" + fit(text) + "\n")
                 drawn += 1
             if not picks:
-                out.write("\x1b[K" + paint("    nothing matches", 2) + "\n")
+                out.write("\x1b[K" + fit(paint("    nothing matches", 2)) + "\n")
                 drawn += 1
             # Rub out what is left of a longer list drawn before.
             for _ in range(drawn, shown):
@@ -233,7 +249,7 @@ def choose(heading, sections, filtering=False):
     finally:
         if shown:
             out.write(f"\x1b[{shown}F\r" + "\x1b[K\n" * shown + f"\x1b[{shown}A\r")
-        out.write("\x1b[?25h")
+        out.write("\x1b[?7h\x1b[?25h")
         out.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 

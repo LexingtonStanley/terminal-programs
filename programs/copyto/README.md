@@ -74,6 +74,10 @@ delete runs only if `scp` finished without an error:
     scp -r /home/me/videos/drone pi@pi.local:/home/pi/incoming && rm -r /home/me/videos/drone
     scp pi@pi.local:/home/pi/log.txt /home/me && ssh pi@pi.local 'rm -- /home/pi/log.txt'
 
+Because the original is deleted, the question before it runs says so, and the answer
+it offers is No: `Run it? This is a move: once copied, the original on this computer
+is deleted.` A copy never deletes anything.
+
 If the copy fails, copyto says the original was left where it was. It will not move
 `/`, a home folder, or a folder holding one; copy those instead.
 

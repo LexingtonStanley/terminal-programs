@@ -392,6 +392,51 @@ def every_real_program_answers_help(_):
         assert done.returncode == 0 and done.stdout.strip(), (folder.name, done)
 
 
+# Run by each program's own choose(), in a pretend terminal: a menu whose lines are all
+# too long for it, to be moved about in and picked from.
+NARROW = """
+import importlib.util, inspect, sys
+spec = importlib.util.spec_from_file_location("program", sys.argv[1])
+program = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(program)
+note = "a note long enough to run well past the right-hand edge of a narrow window"
+labels = [f"Option {n} with quite a long label" for n in range(4)]
+if "sections" in inspect.signature(program.choose).parameters:
+    picked = program.choose("Pick one " * 8, [("Options", [(label, note, n) for n, label in enumerate(labels)])])
+else:
+    picked = program.choose("Pick one " * 8, [(label, note) for label in labels])
+print("picked", picked)
+"""
+
+
+@test
+def every_menu_stays_in_place_in_a_narrow_window(_):
+    """A menu line wider than the window used to wrap onto a second row, so each redraw
+    began a row too low: the first lines repeated, and the highlight on screen could be
+    on a different option from the one Enter would pick."""
+    programs = [ROOT / "hub.py", ROOT / "template/skeleton.py"]
+    for folder in sorted((ROOT / "programs").iterdir()):
+        if folder.is_dir() and not folder.name.startswith((".", "_")):
+            programs.append(folder / f"{folder.name}.py")
+    for program in programs:
+        term = Terminal([sys.executable, "-c", NARROW, str(program)], ROOT,
+                        {"PATH": "/usr/bin:/bin", "HOME": str(ROOT), "TERM": "xterm-256color",
+                         "LANG": "C.UTF-8"}, rows=20, columns=40)
+        try:
+            term.expect("Option 3")
+            for key in (term.down, term.down, term.down, term.up):
+                key()
+            term.enter()
+            term.expect("picked 2")
+            lines = term.visible.splitlines()
+            assert sum(line.startswith("Pick one") for line in lines) <= 1, (program.name, lines)
+            assert all(len(line) <= 40 for line in lines), (program.name, lines)
+            assert term.finish() == 0, (program.name, term.text)
+        finally:
+            if not term.closed:
+                term.stop()
+
+
 def main():
     show = len(sys.argv) > 2 and sys.argv[1] == "--show"
     tests = [run for run in TESTS if not show or sys.argv[2] in run.__name__]

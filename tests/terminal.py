@@ -50,7 +50,7 @@ class Terminal:
             except BaseException:
                 os._exit(127)
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        self.process = pid
+        self.process, self.columns = pid, columns
         self.screen, self.closed = "", False
 
     def _read(self, wait):
@@ -82,7 +82,7 @@ class Terminal:
     @property
     def visible(self):
         """The lines left on the pretend terminal once its codes have been acted on."""
-        lines = rendered(self.screen)
+        lines = rendered(self.screen, self.columns)
         while lines and not lines[-1].strip():  # the cursor may have passed over blank rows below
             lines.pop()
         return "\n".join(line.rstrip() for line in lines)
@@ -123,13 +123,17 @@ class Terminal:
         os.close(self.master)
 
 
-def rendered(raw):
-    """Work out what a terminal shows for `raw`, for the handful of codes the programs use."""
-    lines, row, col = [""], 0, 0
+def rendered(raw, columns=COLUMNS):
+    """Work out what a terminal `columns` wide shows for `raw`, for the handful of codes
+    the programs use. As in a real terminal, a line longer than the width carries on in
+    the next row, unless wrapping has been turned off (ESC[?7l)."""
+    lines, row, col, wrap = [""], 0, 0, True
     for token in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|\r|\n|[^\x1b\r\n]", raw):
         if token.startswith("\x1b["):
             count = int(token[2:-1] or 1) if token[-1] in "FAK" else 0
-            if token[-1] == "F":  # to the start of the line `count` lines up
+            if token in ("\x1b[?7l", "\x1b[?7h"):
+                wrap = token == "\x1b[?7h"
+            elif token[-1] == "F":  # to the start of the line `count` lines up
                 row, col = max(0, row - count), 0
             elif token[-1] == "A":  # `count` lines up
                 row = max(0, row - count)
@@ -142,6 +146,13 @@ def rendered(raw):
             while len(lines) <= row:
                 lines.append("")
         else:
+            if col >= columns:  # past the right-hand edge
+                if wrap:
+                    row, col = row + 1, 0
+                    while len(lines) <= row:
+                        lines.append("")
+                else:
+                    col = columns - 1
             lines[row] = lines[row][:col].ljust(col) + token + lines[row][col + 1:]
             col += 1
     return lines

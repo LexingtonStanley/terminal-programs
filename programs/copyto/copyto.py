@@ -40,6 +40,7 @@ import getpass
 import json
 import os
 import posixpath
+import re
 import secrets
 import shlex
 import shutil
@@ -162,6 +163,21 @@ def read_key(fd):
     return arrows.get(key[1:].decode(errors="replace"), "other")
 
 
+def fit(text):
+    """`text` cut to one line of the terminal, … marking the cut. A menu line that
+    wrapped would take two rows, and redrawing the menu would then start in the wrong
+    place. Colour codes are kept and not counted."""
+    room = shutil.get_terminal_size().columns - 1
+    parts = re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", text)
+    if sum(len(part) for part in parts[::2]) <= room:
+        return text
+    kept, left = [], room - 1
+    for at, part in enumerate(parts):
+        kept.append(part if at % 2 else part[:max(left, 0)])
+        left -= 0 if at % 2 else len(part)
+    return "".join(kept) + "…" + ("\x1b[0m" if len(parts) > 1 else "")
+
+
 def choose(heading, options, default=0, hotkeys=None):
     """Offer `options`, a list of (label, note) pairs, and return the index picked.
 
@@ -183,14 +199,14 @@ def choose(heading, options, default=0, hotkeys=None):
         if not AT_LINE_START:
             out.write("\n")  # leave the line the shell's prompt is on
         AT_LINE_START = True
-        out.write("\x1b[?25l")  # with the cursor hidden
+        out.write("\x1b[?25l\x1b[?7l")  # with the cursor hidden, and long lines cut rather than wrapped
         while True:
             # Keep the highlighted option on screen when the list is longer than the window.
             visible = min(len(options), max(1, shutil.get_terminal_size().lines - 1))
             first = min(max(first, index - visible + 1), index)
 
             out.write(f"\x1b[{shown}F\r" if shown else "")  # back to the top of the menu
-            out.write("\x1b[K" + paint(heading, 1) + "\n")
+            out.write("\x1b[K" + fit(paint(heading, 1)) + "\n")
             shown = 1
             for n in range(first, first + visible):
                 label, note = options[n]
@@ -198,7 +214,7 @@ def choose(heading, options, default=0, hotkeys=None):
                     line = paint(f"  > {label:<{width}}", 1, 36) + "   " + paint(note, 2)
                 else:
                     line = f"    {label:<{width}}   " + paint(note, 2)
-                out.write("\x1b[K" + line + "\n")
+                out.write("\x1b[K" + fit(line) + "\n")
                 shown += 1
             out.flush()
 
@@ -218,7 +234,7 @@ def choose(heading, options, default=0, hotkeys=None):
         # Rub out the menu, leaving the cursor where it started.
         if shown:
             out.write(f"\x1b[{shown}F\r" + "\x1b[K\n" * shown + f"\x1b[{shown}A\r")
-        out.write("\x1b[?25h")
+        out.write("\x1b[?7h\x1b[?25h")
         out.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     return index
@@ -600,7 +616,8 @@ def plan_within(name, machine, move):
 
 def plan_transfer(name, machine, move):
     """Ask where from and where to, and return the commands to run, in turn: the scp,
-    and for a move the deleting of the original after it; or the cp or mv on the machine."""
+    and for a move the deleting of the original after it; or the cp or mv on the machine.
+    Also returns, for a move that deletes, where the original is deleted."""
     direction = pick(
         "Direction",
         [
@@ -610,7 +627,7 @@ def plan_transfer(name, machine, move):
         ],
     )
     if direction == 2:
-        return [plan_within(name, machine, move)]
+        return [plan_within(name, machine, move)], None
     sending = direction == 0
 
     hint = None
@@ -660,7 +677,7 @@ def plan_transfer(name, machine, move):
     else:
         command += [f"{remote}:{source}" for source in sources] + [target]
     if not move:
-        return [command]
+        return [command], None
 
     # A move is the copy, then deleting the original, and only once the copy has worked.
     recursive = ["-r"] if folder else []
@@ -668,13 +685,14 @@ def plan_transfer(name, machine, move):
         delete = ["rm", *recursive, *sources]
     else:
         delete = on_the_machine(machine, "rm", *recursive, "--", *quoted(sources))
-    return [command, delete]
+    return [command, delete], "on this computer" if sending else f"on {name}"
 
 
 def transfer_there(name, machine, move, dry_run):
     """Copy or move to, from or within a machine."""
     note("Machine", name)
-    return carry_out(plan_transfer(name, machine, move), dry_run)
+    commands, deleted_where = plan_transfer(name, machine, move)
+    return carry_out(commands, dry_run, deleted_where)
 
 
 def typed(command):
@@ -686,13 +704,17 @@ def typed(command):
     return shlex.join(command)
 
 
-def carry_out(commands, dry_run):
+def carry_out(commands, dry_run, deleted_where=None):
     """Show `commands` the way they would be typed, and run them in turn if asked to.
-    Each runs only when the one before it worked."""
+    Each runs only when the one before it worked. When the last of them deletes the
+    original (`deleted_where` says where), the question says so, and offers No."""
     print(paint(" && ".join(map(typed, commands)), 32))
     if dry_run:
         return 0
-    if not confirm("Run it?", default=True):
+    question = "Run it?"
+    if deleted_where:
+        question = f"Run it? This is a move: once copied, the original {deleted_where} is deleted."
+    if not confirm(question, default=not deleted_where):
         print(paint("Not run.", 2))
         return 0
     for step, command in enumerate(commands):

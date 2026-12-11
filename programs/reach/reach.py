@@ -133,6 +133,21 @@ def read_key(fd):
     return names.get(key, key or "other")
 
 
+def fit(text):
+    """`text` cut to one line of the terminal, … marking the cut. A menu line that
+    wrapped would take two rows, and redrawing the menu would then start in the wrong
+    place. Colour codes are kept and not counted."""
+    room = shutil.get_terminal_size().columns - 1
+    parts = re.split(r"(\x1b\[[0-9;?]*[A-Za-z])", text)
+    if sum(len(part) for part in parts[::2]) <= room:
+        return text
+    kept, left = [], room - 1
+    for at, part in enumerate(parts):
+        kept.append(part if at % 2 else part[:max(left, 0)])
+        left -= 0 if at % 2 else len(part)
+    return "".join(kept) + "…" + ("\x1b[0m" if len(parts) > 1 else "")
+
+
 def choose(heading, options, default=0, hotkeys=None):
     """Offer `options`, a list of (label, note) pairs, and return the index picked.
     Up and down move, Enter picks, Esc or q backs out (Cancelled), and `hotkeys`
@@ -147,12 +162,12 @@ def choose(heading, options, default=0, hotkeys=None):
     width = max(len(label) for label, _ in options)
     try:
         termios.tcsetattr(fd, termios.TCSADRAIN, quiet)
-        out.write("\x1b[?25l")  # hide the cursor
+        out.write("\x1b[?25l\x1b[?7l")  # hide the cursor, and cut long lines rather than wrap them
         while True:
             visible = min(len(options), max(1, shutil.get_terminal_size().lines - 2))
             first = min(max(first, index - visible + 1), index)
             out.write(f"\x1b[{shown}F\r" if shown else "")
-            out.write("\x1b[K" + paint(heading, 1) + "\n")
+            out.write("\x1b[K" + fit(paint(heading, 1)) + "\n")
             shown = 1
             for n in range(first, first + visible):
                 label, note_text = options[n]
@@ -160,7 +175,7 @@ def choose(heading, options, default=0, hotkeys=None):
                     line = paint(f"  > {label:<{width}}", 1, 36) + "   " + paint(note_text, 2)
                 else:
                     line = f"    {label:<{width}}   " + paint(note_text, 2)
-                out.write("\x1b[K" + line + "\n")
+                out.write("\x1b[K" + fit(line) + "\n")
                 shown += 1
             out.flush()
             key = read_key(fd)
@@ -177,7 +192,7 @@ def choose(heading, options, default=0, hotkeys=None):
     finally:
         if shown:  # rub the menu out, leaving the cursor where it started
             out.write(f"\x1b[{shown}F\r" + "\x1b[K\n" * shown + f"\x1b[{shown}A\r")
-        out.write("\x1b[?25h")
+        out.write("\x1b[?7h\x1b[?25h")
         out.flush()
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
