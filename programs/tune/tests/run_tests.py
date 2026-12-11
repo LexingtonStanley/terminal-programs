@@ -241,6 +241,7 @@ def add_offers_the_providers_not_set_up_first(sandbox):
     term = sandbox.start("add")
     term.expect("Set up which provider?")
     term.expect("Set up already")
+    term.expect("set up already: change it")  # Plex, drawn just after: wait for it too
     new, again = term.text.split("Set up already")[0], term.text.split("Set up already")[1]
     assert "Navidrome" in new and "Plex" not in new.split("New")[1], term.text
     assert "Plex" in again, term.text

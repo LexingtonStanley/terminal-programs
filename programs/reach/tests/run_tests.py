@@ -270,7 +270,8 @@ def a_machine_checked_lately_is_offered_first(sandbox):
     checked(sandbox, "pi.local")
     term = sandbox.start()
     term.answer_by_entering("Check a machine")
-    term.expect("checked last, no port")  # the machine menu has been drawn
+    term.expect("checked last, no port")  # the machine menu is being drawn
+    term.expect("the router this computer connects through")  # and has been, down to here
     assert re.search(r"> pi\.local\s+checked last, no port", term.text), term.text
     assert re.search(rf"{GATEWAY}\s+the router this computer connects through", term.text), term.text
     term.enter()
@@ -317,7 +318,7 @@ def machines_saved_in_copyto_are_offered_with_their_port(sandbox):
     }}))
     (saved / "this").write_text("laptop\n")  # copyto's name for this computer
     term = sandbox.start("check")
-    term.expect("nas.local")  # the machine menu has been drawn
+    term.expect("saved in copyto, port 2222")  # the machine menu has been drawn, down to nas
     assert re.search(r"pi\.local\s+saved in copyto, port 22", term.text), term.text
     assert re.search(r"nas\.local\s+saved in copyto, port 2222", term.text), term.text
     assert "laptop.local" not in term.text, "this computer is left out, as copyto leaves it"
