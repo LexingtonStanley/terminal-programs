@@ -1,0 +1,11 @@
+{
+  "category": "System",
+  "summary": "Find what is filling your disks and remove what you no longer need",
+  "actions": [
+    {"label": "Open the menu", "args": []},
+    {"label": "See free disk space", "args": ["disks"]},
+    {"label": "Find what is using space", "args": ["scan"]},
+    {"label": "Delete something to make room", "args": ["clean"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

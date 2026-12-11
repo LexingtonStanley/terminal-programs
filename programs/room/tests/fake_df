@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""A read-only stand-in for df, with fixed output and a record of its arguments."""
+
+import json
+import os
+import sys
+
+with open(os.environ["ROOM_TEST_CALLS"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(["df"] + sys.argv[1:]) + "\n")
+if os.environ.get("ROOM_TEST_DF_FAIL"):
+    print("df: cannot read the test disks", file=sys.stderr)
+    sys.exit(1)
+print("Filesystem      Size  Used Avail Use% Mounted on")
+print("/dev/test        100G   40G   60G  40% /")
+print("/dev/loop9        11M   11M     0 100% /tmp/.mount_app one")

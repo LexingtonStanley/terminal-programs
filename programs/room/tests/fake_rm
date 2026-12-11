@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""A stand-in for rm. It can remove only paths inside this test's sandbox."""
+
+import json
+import os
+import shutil
+import sys
+
+with open(os.environ["ROOM_TEST_CALLS"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(["rm"] + sys.argv[1:]) + "\n")
+path = sys.argv[-1]
+root = os.path.realpath(os.environ["ROOM_TEST_ROOT"])
+if os.path.commonpath([root, os.path.realpath(path)]) != root:
+    print("fake rm: refusing a path outside the test sandbox", file=sys.stderr)
+    sys.exit(2)
+if os.environ.get("ROOM_TEST_RM_FAIL"):
+    print(f"rm: cannot remove '{path}': Permission denied", file=sys.stderr)
+    sys.exit(1)
+if os.path.isdir(path) and not os.path.islink(path):
+    if "-r" not in sys.argv:
+        print(f"rm: cannot remove '{path}': Is a directory", file=sys.stderr)
+        sys.exit(1)
+    shutil.rmtree(path)
+else:
+    os.unlink(path)

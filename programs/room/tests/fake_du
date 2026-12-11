@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""A stand-in for du. It measures only files in the test's temporary folders.
+
+Sizes are the bytes put in test files, without filesystem block or folder overhead.
+Output has the same size<TAB>path<NUL> records as `du -B1 -d1 -0`.
+"""
+
+import json
+import os
+import sys
+
+folder = sys.argv[-1]
+with open(os.environ["ROOM_TEST_CALLS"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(["du"] + sys.argv[1:]) + "\n")
+
+if os.environ.get("ROOM_TEST_DU_FAIL") == folder:
+    print(f"du: cannot read directory '{folder}': Permission denied", file=sys.stderr)
+    sys.exit(1)
+
+
+def size_of(path):
+    if not os.path.isdir(path) or os.path.islink(path):
+        return os.lstat(path).st_size
+    return sum(size_of(os.path.join(path, name)) for name in os.listdir(path))
+
+
+records = []
+try:
+    names = sorted(os.listdir(folder))
+except OSError as error:
+    print(f"du: {error}", file=sys.stderr)
+    sys.exit(1)
+for name in names:
+    path = os.path.join(folder, name)
+    # Real du lists files only with --all; directories are always listed.
+    if "-a" not in sys.argv and "--all" not in sys.argv:
+        if not os.path.isdir(path) or os.path.islink(path):
+            continue
+    records.append((size_of(path), path))
+records.append((sum(size for size, _ in records), folder))
+for size, path in records:
+    sys.stdout.buffer.write(os.fsencode(str(size) + "\t" + path) + b"\0")
+if os.environ.get("ROOM_TEST_DU_PARTIAL") == folder:
+    print(f"du: cannot read part of '{folder}': Permission denied", file=sys.stderr)
+    sys.exit(1)
