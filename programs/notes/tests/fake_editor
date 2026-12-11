@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for the text editor, used by tests/run_tests.py. notes edit opens the
+# day's file in it; this one writes a fixed line to that file instead, so a test can
+# see that notes edit opened the right day's file. The file's path is the last argument.
+printf 'edited by fake editor\n' >> "$1"

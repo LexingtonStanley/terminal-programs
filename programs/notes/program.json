@@ -1,0 +1,14 @@
+{
+  "category": "Everyday",
+  "summary": "Write down and find quick notes, one file a day",
+  "actions": [
+    {"label": "Write or find a note", "args": []},
+    {"label": "Write a note", "args": ["add"]},
+    {"label": "Today's notes", "args": ["today"]},
+    {"label": "Another day's notes", "args": ["day"]},
+    {"label": "Find in notes", "args": ["search"]},
+    {"label": "Days with notes", "args": ["list"]},
+    {"label": "Edit today's notes", "args": ["edit"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}
