@@ -9,8 +9,8 @@
 
 Settings are kept in ~/.config/skeleton/.
 """
-# Start a new program from this one: see ADDING.md. Everything it needs is in this one
-# file, Python's standard library only, so the file can be copied anywhere and run.
+# Everything it needs is in this one file, Python's standard library only, so the file
+# can be copied anywhere and run.
 
 import os
 import select

@@ -19,16 +19,17 @@ real command (`cp`, `mv`, `scp` or `ssh`) is shown before it runs.
 
 ## Install
 
-    curl -fsSL https://raw.githubusercontent.com/LexingtonStanley/copyto/main/install.sh | sh
+copyto comes with [terminal-programs](../..), which installs it and its neighbours in
+one go:
 
-That puts `copyto` in `~/.local/bin` (set `BIN=/some/folder` before `sh` for another
-place), and running it again updates it. copyto needs only Python 3 and `scp`;
-[yazi](https://yazi-rs.github.io) is optional, for picking paths instead of typing them.
+    curl -fsSL https://raw.githubusercontent.com/LexingtonStanley/terminal-programs/main/install.sh | sh
 
-From a clone instead, link it somewhere on your PATH:
+That puts `copyto` in `~/.local/bin`, and in the menu, and updating them updates it.
+copyto needs only Python 3 and `scp`; [yazi](https://yazi-rs.github.io) is optional, for
+picking paths instead of typing them.
 
-    git clone https://github.com/LexingtonStanley/copyto
-    ln -s "$PWD/copyto/copyto.py" ~/.local/bin/copyto
+copyto is one file, so it also works on its own: copy `copyto.py` anywhere on your PATH
+as `copyto`. `copyto share` does exactly that on your other machines.
 
 ## What a copy looks like
 

@@ -47,7 +47,7 @@ Then make it do its job, and change the tests, the README and program.json to ma
     }
 
 - `category` groups programs in the menu. Reuse one that fits before making another:
-  Files, Terminal audio, System, Network, Developer.
+  Everyday, Files, Terminal audio, System, Network, Developer.
 - `summary` is one line, at most 70 characters, saying what it does for you.
 - `actions` are the program's own commands, in the order its own menu shows them.
   The first is what picking the program does; usually `[]`, the program's own menu.

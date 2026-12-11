@@ -27,10 +27,16 @@ runs:
 ## The menu
 
     lex   (type to narrow it down)
+    Everyday
+      > notes    Write down and find quick notes, one file a day
     Files
-      > copyto   Copy or move files here, or to, from and between your machines
+        copyto   Copy or move files here, or to, from and between your machines
+    Network
+        reach    See whether a machine is up and reachable, and where the trouble is
+    System
+        room     Find what is filling your disks and remove what you no longer need
     Terminal audio
-        tune     Play music in cliamp: your providers, lists and player
+        tune     Play music in cliamp: your providers, their lists and the player
         Update   get the newest programs
 
 Up and down move, Enter opens a program's commands, Esc goes back, and typing narrows
@@ -47,6 +53,9 @@ the list to what mentions it. Each command is shown as you would type it:
 | Program | | What it does |
 |---|---|---|
 | [copyto](programs/copyto) | Files | Copy or move files here, or to, from and between your machines, picking them in yazi |
+| [notes](programs/notes) | Everyday | Write down and find quick notes, one file a day, kept as plain text |
+| [reach](programs/reach) | Network | See whether a machine is up and its port open, and if not, whether the trouble is the machine, its name or your own connection |
+| [room](programs/room) | System | Find what is filling your disks, largest first, and delete what you no longer need, asking first |
 | [tune](programs/tune) | Terminal audio | Play music in cliamp from a menu: your providers and their lists, the player, setting up another provider |
 
 Each lives in `programs/<name>/` with its own README and tests, and runs on its own
