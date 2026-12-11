@@ -1,0 +1,20 @@
+{
+  "category": "Terminal audio",
+  "summary": "Play music in cliamp: your providers, their lists and the player",
+  "actions": [
+    {"label": "Open the menu", "args": []},
+    {"label": "Play one of a provider's lists", "args": ["play"]},
+    {"label": "Open cliamp", "args": ["open"]},
+    {"label": "What is playing", "args": ["now"]},
+    {"label": "Pause or play", "args": ["pause"]},
+    {"label": "Next track", "args": ["next"]},
+    {"label": "Track before", "args": ["prev"]},
+    {"label": "Louder", "args": ["louder"]},
+    {"label": "Quieter", "args": ["quieter"]},
+    {"label": "Stop", "args": ["stop"]},
+    {"label": "Set up another provider", "args": ["add"]},
+    {"label": "Settings", "args": ["settings"]},
+    {"label": "Close cliamp in the background", "args": ["quit"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

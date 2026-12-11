@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""A stand-in for cliamp, used by tests/run_tests.py. It answers the way cliamp does,
+from a state file the test writes, and records every call. It plays nothing.
+
+    FAKE_CLIAMP_STATE  JSON: {"running": bool, "providers": [...], "lists": {provider:
+                       [{"id", "name", "section", "track_count"}]}, "status": {...}}
+    FAKE_CLIAMP_LOG    file to append each call's arguments to, as a JSON list
+    CLIAMP_CONFIG_DIR  where the pid of a background cliamp is written, as cliamp does
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+
+args = sys.argv[1:]
+STATE = os.environ["FAKE_CLIAMP_STATE"]
+with open(os.environ["FAKE_CLIAMP_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\n")
+
+
+def load():
+    with open(STATE, encoding="utf-8") as file:
+        return json.load(file)
+
+
+def save(state):
+    with open(STATE + ".tmp", "w", encoding="utf-8") as file:
+        json.dump(state, file)
+    os.replace(STATE + ".tmp", STATE)
+
+
+state = load()
+socket = os.path.join(os.environ["CLIAMP_CONFIG_DIR"], "cliamp.sock")
+
+if args == ["--daemon"]:
+    with open(socket + ".pid", "w", encoding="utf-8") as file:
+        file.write(str(os.getpid()))
+    state["running"] = True
+    state.setdefault("status", {"state": "stopped", "volume": 0})
+    save(state)
+
+    def stop(*_):
+        current = load()
+        current["running"] = False
+        save(current)
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    while True:
+        time.sleep(1)
+
+if args[:1] in (["status"], ["remote"], ["toggle"], ["next"], ["prev"], ["stop"]) and not state["running"]:
+    print(f"cliamp is not running (no socket at {socket})")
+    sys.exit(1)
+
+if args == ["status", "--json"]:
+    print(json.dumps({"ok": True, **state["status"]}))
+elif args[:2] == ["remote", "call"]:
+    operation = args[2]
+    params = json.loads(args[args.index("--params") + 1]) if "--params" in args else {}
+    if operation == "provider.list":
+        result = {"providers": [{"key": key, "name": key} for key in state["providers"]]}
+    elif operation == "provider.playlists":
+        lists = state.get("lists", {}).get(params["provider"], [])
+        start, size = params.get("offset", 0), params.get("limit", 50)
+        result = {"total": len(lists), "playlists": lists[start:start + size]}
+    elif operation == "provider.load":
+        chosen = next(p for p in state["lists"][params["provider"]] if p["id"] == params["playlist"])
+        state["status"] = {**state["status"], "state": "playing",
+                           "track": {"title": "first track", "artist": chosen["name"]}}
+        result = {"playlist": params["playlist"]}
+    elif operation == "volume.adjust":
+        state["status"]["volume"] = state["status"].get("volume", 0) + params["value"]
+        result = {"volume": state["status"]["volume"]}
+    else:
+        print(json.dumps({"version": 2, "ok": False, "error": f"unknown operation {operation}"}))
+        sys.exit(1)
+    save(state)
+    print(json.dumps({"version": 2, "ok": True,
+                      "job": {"state": "succeeded", "result": {"ok": True, **result}}}))
+elif args in (["toggle"], ["next"], ["prev"], ["stop"]):
+    playing = state["status"].get("state")
+    state["status"]["state"] = {"toggle": "paused" if playing == "playing" else "playing",
+                                "stop": "stopped"}.get(args[0], playing)
+    save(state)
+else:
+    print("(cliamp's window would open here)")  # cliamp itself, setup, --provider, ...
