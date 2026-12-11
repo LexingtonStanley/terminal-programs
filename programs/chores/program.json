@@ -1,0 +1,19 @@
+{
+  "category": "System",
+  "summary": "Run commands, agents and reminders by themselves, on a schedule",
+  "actions": [
+    {"label": "Open the menu", "args": []},
+    {"label": "List every chore, and what else runs by itself", "args": ["list"]},
+    {"label": "Run a command or script on a schedule", "args": ["add", "command"]},
+    {"label": "Give an agent a job on a schedule", "args": ["add", "agent"]},
+    {"label": "Remind me", "args": ["add", "reminder"]},
+    {"label": "Run a chore now", "args": ["run"]},
+    {"label": "Show a chore and its last run", "args": ["show"]},
+    {"label": "Change a chore", "args": ["change"]},
+    {"label": "Pause a chore", "args": ["pause"]},
+    {"label": "Start a paused chore again", "args": ["resume"]},
+    {"label": "Remove a chore", "args": ["remove"]},
+    {"label": "Chores on another of your machines", "args": ["on"]},
+    {"label": "Help", "args": ["help"]}
+  ]
+}

@@ -34,6 +34,7 @@ runs:
     Network
         reach    See whether a machine is up and reachable, and where the trouble is
     System
+        chores   Run commands, agents and reminders by themselves, on a schedule
         room     Find what is filling your disks and remove what you no longer need
     Terminal audio
         tune     Play music in cliamp: your providers, their lists and the player
@@ -52,6 +53,7 @@ the list to what mentions it. Each command is shown as you would type it:
 
 | Program | | What it does |
 |---|---|---|
+| [chores](programs/chores) | System | Have the computer run a command, give an agent a job or remind you, at set times, every so often or once; also lists your crontab and timers |
 | [copyto](programs/copyto) | Files | Copy or move files here, or to, from and between your machines, picking them in yazi |
 | [notes](programs/notes) | Everyday | Write down and find quick notes, one file a day, kept as plain text |
 | [reach](programs/reach) | Network | See whether a machine is up and its port open, and if not, whether the trouble is the machine, its name or your own connection |
